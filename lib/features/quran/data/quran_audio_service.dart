@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_background/just_audio_background.dart';
@@ -21,6 +22,16 @@ class QuranAudioService {
 
   // Surah 1 (Al-Fatiha) ayahs pre-bundled in assets
   static final Set<int> _bundledAlFatihaAyahs = {1, 2, 3, 4, 5, 6, 7};
+
+  /// تقدير تقريبي لحجم المصحف الصوتي كاملاً (تلاوة العفاسي 128kbps،
+  /// نحو 23 ساعة): ~1.2 غيغابايت. يُعرض في الواجهة قبل التحميل
+  /// المجمّع لينتبه المستخدم للمساحة والبيانات؛ الحجم الفعلي يختلف
+  /// قليلاً حسب السور.
+  static const double estimatedFullQuranSizeMB = 1250;
+
+  /// تقدير تقريبي لحجم سورة واحدة (~11MB وسطياً على 114 سورة).
+  static const double estimatedSurahSizeMB =
+      estimatedFullQuranSizeMB / 114;
 
   /// Returns 6-digit key: 3 digits for surah + 3 digits for ayah (e.g. 001001)
   static String formatAyahKey(int surahNumber, int ayahNumberInSurah) {
@@ -193,9 +204,12 @@ class QuranAudioService {
   }
 
   /// Downloads a complete Surah MP3 file using [Dio].
+  /// [cancelToken] يمرَّر إلى Dio ليمكن إلغاء التحميل من الواجهة
+  /// (التحميل المجمّع).
   Future<void> downloadSurah(
     int surahNumber, {
     required void Function(double progress) onProgress,
+    CancelToken? cancelToken,
   }) async {
     final key = formatSurahKey(surahNumber);
     final url = getSurahAudioUrl(surahNumber);
@@ -205,6 +219,7 @@ class QuranAudioService {
       category: 'surahs',
       fileName: '$key.mp3',
       onProgress: onProgress,
+      cancelToken: cancelToken,
     );
   }
 
