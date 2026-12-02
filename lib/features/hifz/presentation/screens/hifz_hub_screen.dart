@@ -27,6 +27,7 @@ class _HifzHubScreenState extends ConsumerState<HifzHubScreen> {
 
   Map<int, MemorizationStatus> _statuses = {};
   int _mistakesCount = 0;
+  int _dueMistakesCount = 0;
   bool _isLoading = true;
 
   @override
@@ -47,10 +48,12 @@ class _HifzHubScreenState extends ConsumerState<HifzHubScreen> {
   Future<void> _loadData() async {
     final map = await _memStore.getAllStatuses();
     final count = (await _mistakesStore.getMistakes()).length;
+    final dueCount = (await _mistakesStore.dueMistakes()).length;
     if (mounted) {
       setState(() {
         _statuses = map;
         _mistakesCount = count;
+        _dueMistakesCount = dueCount;
         _isLoading = false;
       });
     }
@@ -188,6 +191,25 @@ class _HifzHubScreenState extends ConsumerState<HifzHubScreen> {
                           context,
                           MaterialPageRoute(builder: (_) => const HifzQuizSetupScreen()),
                         );
+                      },
+                    ),
+
+                    const SizedBox(height: 12),
+
+                    // الاختبار اليومي: مراجعة الأخطاء المستحقة بالتكرار المتباعد
+                    _buildModuleCard(
+                      icon: Icons.calendar_month_rounded,
+                      iconColor: const Color(0xFF6A1B9A),
+                      title: 'الاختبار اليومي',
+                      subtitle: 'مراجعة ذكية للأخطاء المستحقة اليوم: سؤال على آية الخطأ نفسه، ويزول الخطأ بعد 3 إجابات صحيحة متتالية',
+                      badgeText: _dueMistakesCount > 0
+                          ? '$_dueMistakesCount مستحقة اليوم'
+                          : 'لا شيء مستحق',
+                      badgeColor: _dueMistakesCount > 0
+                          ? const Color(0xFF6A1B9A)
+                          : const Color(0xFF2E7D32),
+                      onTap: () {
+                        context.push('/hifz/daily-review');
                       },
                     ),
 
@@ -514,6 +536,24 @@ class _HifzHubScreenState extends ConsumerState<HifzHubScreen> {
                   ),
                 ),
                 const SizedBox(height: 16),
+                ListTile(
+                  leading: Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF1565C0).withAlpha(20),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(Icons.mic_rounded, color: Color(0xFF1565C0)),
+                  ),
+                  title: const Text('التسميع بالصوت (سورة / جزء)', style: TextStyle(fontWeight: FontWeight.bold)),
+                  subtitle: const Text('اختر النطاق وسمّع، والآيات تظهر كلمة كلمة مع قراءتك'),
+                  trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 16),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    context.push('/hifz/tasmee');
+                  },
+                ),
+                const Divider(),
                 ListTile(
                   leading: Container(
                     padding: const EdgeInsets.all(8),

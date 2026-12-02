@@ -44,6 +44,30 @@ class AudioDownloadService {
     }
   }
 
+  /// فحص اتصال بسيط قبل التحميل المجمّع: طلب HEAD قصير إلى خادم
+  /// التلاوة. أي رد من الخادم (حتى خطأ HTTP) يعني وجود اتصال؛
+  /// الفشل الحقيقي هو انعدام الرد إطلاقاً (لا إنترنت).
+  /// ملاحظة: لا يوجد في Dart فحص مساحة تخزين حرة قياسي دون إضافة
+  /// خارجية، لذلك تُعرض تقديرات الحجم في الواجهة بدلاً من فحص
+  /// المساحة الفعلي (انظر QuranAudioService.estimatedFullQuranSizeMB).
+  Future<bool> hasNetwork() async {
+    if (kIsWeb) return true;
+    try {
+      await _dio.head(
+        'https://everyayah.com/data/Alafasy_128kbps/',
+        options: Options(
+          sendTimeout: const Duration(seconds: 6),
+          receiveTimeout: const Duration(seconds: 6),
+        ),
+      );
+      return true;
+    } on DioException catch (e) {
+      return e.response != null;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Checks whether a local audio file exists and has non-zero size.
   Future<bool> isDownloaded(String category, String fileName) async {
     if (kIsWeb) return false;

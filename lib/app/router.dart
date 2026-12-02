@@ -8,6 +8,8 @@ import '../features/hifz/presentation/screens/hifz_hub_screen.dart';
 import '../features/hifz/presentation/screens/memorization_map_screen.dart';
 import '../features/hifz/presentation/screens/mistakes_log_screen.dart';
 import '../features/hifz/presentation/screens/hifz_quiz_setup_screen.dart';
+import '../features/hifz/presentation/screens/tasmee_screen.dart';
+import '../features/hifz/presentation/screens/daily_review_screen.dart';
 import '../features/about/presentation/screens/about_developer_screen.dart';
 import 'home_shell.dart';
 
@@ -41,6 +43,23 @@ final GoRouter appRouter = GoRouter(
             GoRoute(
               path: 'quiz',
               builder: (context, state) => const HifzQuizSetupScreen(),
+            ),
+            GoRoute(
+              path: 'tasmee',
+              builder: (context, state) {
+                final query = state.uri.queryParameters;
+                return TasmeeScreen(
+                  surahNumber:
+                      int.tryParse(query['surah'] ?? '') ?? 1,
+                  fromAyah: int.tryParse(query['fromAyah'] ?? ''),
+                  toAyah: int.tryParse(query['toAyah'] ?? ''),
+                  juzNumber: int.tryParse(query['juz'] ?? ''),
+                );
+              },
+            ),
+            GoRoute(
+              path: 'daily-review',
+              builder: (context, state) => const DailyReviewScreen(),
             ),
           ],
         ),

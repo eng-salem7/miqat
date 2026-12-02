@@ -1,10 +1,16 @@
+import '../../quran/domain/quran_text.dart'
+    show standardizeUthmaniWords;
+
 /// Comprehensive Arabic Normalizer utility for voice search matching,
 /// speech recognition processing, and Quranic text comparisons.
 class ArabicNormalizer {
   ArabicNormalizer._();
 
-  // Arabic Tashkeel (diacritics: Fatha, Damma, Kasra, Sukun, Tanween, Shadda, Dagger Alif)
-  static final RegExp _tashkeelRegex = RegExp(r'[\u064B-\u065F\u0670]');
+  // Arabic Tashkeel (diacritics: Fatha, Damma, Kasra, Sukun, Tanween, Shadda).
+  // NOTE: Dagger Alif (U+0670 ٰ) is NOT stripped — in Uthmani text it stands
+  // for a pronounced Alif (e.g. ٱلْعَٰلَمِينَ), so normalize() maps it to 'ا'
+  // below instead of deleting it. The same applies to superscript Waw/Yeh.
+  static final RegExp _tashkeelRegex = RegExp(r'[\u064B-\u065F]');
 
   // Tatweel / Kashida (ـ)
   static final RegExp _tatweelRegex = RegExp(r'[\u0640]');
@@ -29,6 +35,39 @@ class ArabicNormalizer {
 
     String text = input;
 
+    // Byte-order mark: assets/data/quran.json carries one at the start of
+    // the very first ayah's text; it is not part of the words.
+    text = text.replaceAll('\uFEFF', '');
+
+    // 0. Uthmani Waw carrying a dagger Alif (وٰ) FIRST: the Waw is
+    // silent and the dagger Alif is the pronounced vowel, so the pair
+    // collapses to one Alif — الصَّلَوٰةَ -> الصلاة, الزَّكَوٰةَ ->
+    // الزكاة, الْحَيَوٰةَ -> الحياة, الرِّبَوٰا -> الربا (وٰا first, so
+    // it does not leave a doubled Alif; وٰٓا likewise for الرِّبَوٰٓا۟).
+    // Must run before the generic dagger-Alif mapping below, which
+    // would turn وٰ into وا.
+    // 0a. Alif Maqsura carrying a dagger Alif (ىٰ): mid-word it
+    // becomes a full Alif (أَدْرَىٰكَ -> ادراك، هَدَىٰنَا -> هدانا)؛
+    // word-finally it is just the maqsura (عَلَىٰ -> علي، مُوسَىٰ ->
+    // موسي، حَتَّىٰ -> حتي). The generic ٰ -> ا below would wrongly
+    // give "عليا" and "موسيا".
+    // 0b. Uthmani superscript letters (before any stripping, because
+    // the Quranic-marks range below would otherwise delete them):
+    // Dagger Alif (ٰ) -> Alif, superscript Waw (ۦ) -> Waw, superscript
+    // Yeh (ۥ) -> Yeh. They are pronounced letters, not diacritics:
+    // e.g. ٱلْعَٰلَمِينَ must become "العالمين", not "العلمين".
+    // NOTE: السَّمَٰوَٰتِ is NOT affected by the وٰ rule: its Waw
+    // carries a Fatha between Waw and dagger Alif (وَٰ).
+    text = text
+        .replaceAll('وٰٓا', 'ا')
+        .replaceAll('وٰا', 'ا')
+        .replaceAll('وٰ', 'ا')
+        .replaceAllMapped(RegExp(r'ىٰ(?=[\u0621-\u064A])'), (_) => 'ا')
+        .replaceAll('ىٰ', 'ى')
+        .replaceAll('ٰ', 'ا')
+        .replaceAll('ۦ', 'و')
+        .replaceAll('ۥ', 'ي');
+
     // 1. Remove Tashkeel and Quranic stop marks
     text = text.replaceAll(_tashkeelRegex, '');
     text = text.replaceAll(_tatweelRegex, '');
@@ -51,7 +90,10 @@ class ArabicNormalizer {
     // 5. Clean up whitespace
     text = text.replaceAll(_extraSpacesRegex, ' ').trim();
 
-    return text;
+    // 6. Safety net for Uthmani spellings: explicit word map
+    // (see uthmaniWordForms in quran_text.dart) for forms where the
+    // وٰ -> ا rule above did not fire.
+    return standardizeUthmaniWords(text);
   }
 
   /// Strips only Tashkeel while preserving original Arabic letter shapes.

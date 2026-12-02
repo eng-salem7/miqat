@@ -62,7 +62,62 @@ enum MemorizationStatus {
   }
 }
 
+/// نوع خطأ التسميع المسجل في سجل «أخطائي».
+///
+/// تُحفظ القيمة نصاً في JSON، وأي قيمة قديمة أو مفقودة تُقرأ
+/// [HifzMistakeType.unknown] للحفاظ على توافق السجلات القديمة.
+enum HifzMistakeType {
+  unknown, // غير محدد (سجلات قديمة)
+  substituted, // نُطقت كلمة مختلفة مكان الكلمة الصحيحة
+  skipped, // قفز القارئ فوق الكلمة
+  missing, // كلمة مفقودة لم تُنطق
+  extra; // كلمة زائدة لا وجود لها في الموضع
+
+  String get label {
+    switch (this) {
+      case HifzMistakeType.substituted:
+        return 'كلمة مبدّلة';
+      case HifzMistakeType.skipped:
+        return 'كلمة متخطاة';
+      case HifzMistakeType.missing:
+        return 'كلمة مفقودة';
+      case HifzMistakeType.extra:
+        return 'كلمة زائدة';
+      case HifzMistakeType.unknown:
+        return 'خطأ تسميع';
+    }
+  }
+
+  static HifzMistakeType fromString(String? value) {
+    switch (value) {
+      case 'substituted':
+        return HifzMistakeType.substituted;
+      case 'skipped':
+        return HifzMistakeType.skipped;
+      case 'missing':
+        return HifzMistakeType.missing;
+      case 'extra':
+        return HifzMistakeType.extra;
+      default:
+        return HifzMistakeType.unknown;
+    }
+  }
+}
+
 /// Represents a single struggled word / recitation mistake in Module 2.
+///
+/// الحقول الجديدة كلها اختيارية مع قيم افتراضية، فالسجلات القديمة
+/// (قبل إضافة التسميع بأسلوب مسبار) تُقرأ دون كسر.
+///
+/// التسجيل الصوتي للخطأ: يُحفظ الآن ملف صوتي حقيقي لجلسة التسميع
+/// عبر HifzAudioRecorder (حزمة record) في [audioPath]، وهو مسار
+/// ملف m4a محلي لجلسة كاملة يشترك فيه كل أخطاء تلك الجلسة.
+/// مكتبة speech_to_text وحدها لا تتيح الوصول إلى التسجيل الخام،
+/// لذلك يُسجَّل الصوت بالتوازي مع التعرف الصوتي؛ وإن تعذّر التسجيل
+/// في جهاز ما (تعارض ميكروفون مثلاً) يبقى [audioPath] فارغاً
+/// ويُحفظ النص كما سمعه الجهاز في [spokenText] بديلاً.
+/// السجلات القديمة (قبل إضافة التسجيل) ليس لها audioPath وتُقرأ
+/// دون كسر لأن الحقل اختياري مع قيمة افتراضية ''.
 class HifzMistake {
   final String id;
   final int surahId;
@@ -73,6 +128,30 @@ class HifzMistake {
   final String wordText;
   final DateTime timestamp;
 
+  /// نوع الخطأ (مبدّلة / متخطاة / مفقودة / زائدة).
+  final HifzMistakeType type;
+
+  /// الكلمة كما سمعها التعرف الصوتي (من دون تشكيل)، أو '' إن لم تُسجَّل.
+  final String spokenText;
+
+  /// ملاحظة تجويد آلية متعلقة بالكلمة، أو ''.
+  /// آلية وتقديرية وقد تخطئ، ولا تغني عن معلّم متقن.
+  final String tajweedNote;
+
+  /// مسار ملف التسجيل الصوتي لجلسة التسميع (m4a محلي)، أو '' إن لم
+  /// يُسجَّل صوت في تلك الجلسة. قد تشترك عدة أخطاء في الملف نفسه.
+  final String audioPath;
+
+  /// عدد الإجابات الصحيحة المتتالية على هذا الخطأ في المراجعة.
+  /// عند 3 يُتقن الخطأ ويزول من السجل (بأسلوب مسبار).
+  final int consecutiveCorrect;
+
+  /// موعد المراجعة القادمة (تكرار متباعد)، أو null إن لم يُجدول.
+  final DateTime? nextReviewAt;
+
+  /// آخر مرة رُوجع فيها هذا الخطأ.
+  final DateTime? lastReviewedAt;
+
   const HifzMistake({
     required this.id,
     required this.surahId,
@@ -82,7 +161,51 @@ class HifzMistake {
     required this.wordIndex,
     required this.wordText,
     required this.timestamp,
+    this.type = HifzMistakeType.unknown,
+    this.spokenText = '',
+    this.tajweedNote = '',
+    this.audioPath = '',
+    this.consecutiveCorrect = 0,
+    this.nextReviewAt,
+    this.lastReviewedAt,
   });
+
+  /// نسخة جديدة من الخطأ مع تعديل بعض الحقول (لتقدم المراجعة).
+  HifzMistake copyWith({
+    String? id,
+    int? surahId,
+    String? surahName,
+    int? ayahNumber,
+    int? page,
+    int? wordIndex,
+    String? wordText,
+    DateTime? timestamp,
+    HifzMistakeType? type,
+    String? spokenText,
+    String? tajweedNote,
+    String? audioPath,
+    int? consecutiveCorrect,
+    DateTime? nextReviewAt,
+    DateTime? lastReviewedAt,
+  }) {
+    return HifzMistake(
+      id: id ?? this.id,
+      surahId: surahId ?? this.surahId,
+      surahName: surahName ?? this.surahName,
+      ayahNumber: ayahNumber ?? this.ayahNumber,
+      page: page ?? this.page,
+      wordIndex: wordIndex ?? this.wordIndex,
+      wordText: wordText ?? this.wordText,
+      timestamp: timestamp ?? this.timestamp,
+      type: type ?? this.type,
+      spokenText: spokenText ?? this.spokenText,
+      tajweedNote: tajweedNote ?? this.tajweedNote,
+      audioPath: audioPath ?? this.audioPath,
+      consecutiveCorrect: consecutiveCorrect ?? this.consecutiveCorrect,
+      nextReviewAt: nextReviewAt ?? this.nextReviewAt,
+      lastReviewedAt: lastReviewedAt ?? this.lastReviewedAt,
+    );
+  }
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -93,18 +216,36 @@ class HifzMistake {
         'wordIndex': wordIndex,
         'wordText': wordText,
         'timestamp': timestamp.toIso8601String(),
+        'type': type.name,
+        'spokenText': spokenText,
+        'tajweedNote': tajweedNote,
+        'audioPath': audioPath,
+        'consecutiveCorrect': consecutiveCorrect,
+        'nextReviewAt': nextReviewAt?.toIso8601String(),
+        'lastReviewedAt': lastReviewedAt?.toIso8601String(),
       };
 
-  factory HifzMistake.fromJson(Map<String, dynamic> json) => HifzMistake(
-        id: json['id'] as String? ?? '',
-        surahId: json['surahId'] as int? ?? 1,
-        surahName: json['surahName'] as String? ?? '',
-        ayahNumber: json['ayahNumber'] as int? ?? 1,
-        page: json['page'] as int? ?? 1,
-        wordIndex: json['wordIndex'] as int? ?? 0,
-        wordText: json['wordText'] as String? ?? '',
-        timestamp: DateTime.tryParse(json['timestamp'] as String? ?? '') ?? DateTime.now(),
-      );
+  factory HifzMistake.fromJson(Map<String, dynamic> json) {
+    DateTime? tryDate(String? value) =>
+        value == null ? null : DateTime.tryParse(value);
+    return HifzMistake(
+      id: json['id'] as String? ?? '',
+      surahId: json['surahId'] as int? ?? 1,
+      surahName: json['surahName'] as String? ?? '',
+      ayahNumber: json['ayahNumber'] as int? ?? 1,
+      page: json['page'] as int? ?? 1,
+      wordIndex: json['wordIndex'] as int? ?? 0,
+      wordText: json['wordText'] as String? ?? '',
+      timestamp: DateTime.tryParse(json['timestamp'] as String? ?? '') ?? DateTime.now(),
+      type: HifzMistakeType.fromString(json['type'] as String?),
+      spokenText: json['spokenText'] as String? ?? '',
+      tajweedNote: json['tajweedNote'] as String? ?? '',
+      audioPath: json['audioPath'] as String? ?? '',
+      consecutiveCorrect: json['consecutiveCorrect'] as int? ?? 0,
+      nextReviewAt: tryDate(json['nextReviewAt'] as String?),
+      lastReviewedAt: tryDate(json['lastReviewedAt'] as String?),
+    );
+  }
 }
 
 /// Types of Quiz Questions for Module 3 (Smart Offline Quran Quiz Generator).

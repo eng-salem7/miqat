@@ -125,6 +125,24 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                 context.push('/hifz/quiz');
               },
             ),
+            ListTile(
+              leading: const Icon(Icons.mic_rounded, color: Color(0xFF2E7D32)),
+              title: const Text('التسميع بالصوت'),
+              subtitle: const Text('سمّع سورة أو جزءاً، والآيات تظهر كلمة كلمة'),
+              onTap: () {
+                Navigator.pop(context);
+                context.push('/hifz/tasmee');
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.calendar_month_rounded, color: Color(0xFF6A1B9A)),
+              title: const Text('الاختبار اليومي'),
+              subtitle: const Text('مراجعة الأخطاء المستحقة بالتكرار المتباعد'),
+              onTap: () {
+                Navigator.pop(context);
+                context.push('/hifz/daily-review');
+              },
+            ),
             const Divider(),
             ListTile(
               leading: Icon(

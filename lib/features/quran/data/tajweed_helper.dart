@@ -19,7 +19,18 @@ class TajweedRule {
 class TajweedHelper {
   TajweedHelper._();
 
+  /// إخلاء مسؤولية موحّد: كل القواعد هنا استدلال حرفي آلي من النص
+  /// نفسه، وتقديرية وقد تخطئ، ولا تغني عن القراءة على معلّم متقن.
+  static const String disclaimer =
+      'ملاحظات التجويد آلية وتقديرية وقد تخطئ، ولا تغني عن القراءة على معلّم متقن.';
+
   /// Analyzes the Ayah text and extracts the applicable Tajweed rules.
+  ///
+  /// ملاحظة عن البيانات: ملف assets/data/tajweed.json ليس ملف قواعد
+  /// تجويد، بل نسخة ثانية من نص القرآن بإملاء مختلف، لذلك لا تُقرأ
+  /// منه قواعد؛ القواعد هنا مستنتجة من حروف الآية نفسها فقط.
+  /// وكانت القاعدة الخامسة (إدغام وإخفاء) تُضاف لكل آية دون شرط،
+  /// فأصبحت مشروطة بوجود نون ساكنة أو تنوين فعلاً في النص.
   static List<TajweedRule> analyzeAyah(String ayahText) {
     final rules = <TajweedRule>[];
 
@@ -64,25 +75,60 @@ class TajweedHelper {
     }
 
     // 4. الإقلاب (النون الساكنة أو التنوين قبل الباء)
-    if (ayahText.contains('ۢ') || ayahText.contains('ن ب') || ayahText.contains('مِن بَعْدِ') || ayahText.contains('أَنۢبِئْهُم')) {
+    if (ayahText.contains('ۢ') || _hasNunBefore(ayahText, const {'ب'})) {
       rules.add(const TajweedRule(
         title: 'الإقلاب',
         ruleType: 'إقلاب',
-        description: 'قلب النون الساكنة أو التنوين ميماً مخفاة بغنة عند ملاقاة حرف الباء.',
+        description: 'قلب النون الساكنة أو التنوين ميماً مخفاة بغنة عند ملاقاة حرف الباء. (ملاحظة تقديرية)',
         color: Color(0xFF6A1B9A),
         examples: ['مۢ', 'ن ب'],
       ));
     }
 
-    // 5. الإخفاء الحقيقي والإدغام
-    rules.add(const TajweedRule(
-      title: 'النون الساكنة والتنوين (إدغام وإخفاء)',
-      ruleType: 'إدغام وإخفاء',
-      description: 'الإدغام في حروف (يرملون) بغنة وبغير غنة، والإخفاء الحقيقي في باقي الحروف الخمسة عشر.',
-      color: Color(0xFF1565C0),
-      examples: ['يرملون (إدغام)', 'صف ذا ثنا... (إخفاء)'],
-    ));
+    // 5. الإدغام: نون ساكنة أو تنوين قبل حرف من «يرملون» — مشروطة
+    // بوجود النون فعلاً في النص (كانت تُضاف لكل آية دون شرط).
+    if (_hasNunBefore(
+        ayahText, const {'ي', 'ر', 'م', 'ل', 'و', 'ن'})) {
+      rules.add(const TajweedRule(
+        title: 'الإدغام (يرملون)',
+        ruleType: 'إدغام',
+        description: 'إدغام النون الساكنة أو التنوين في حرف من «يرملون»: بغنة مع ي/ن/م/و، وبلا غنة مع ل/ر. (ملاحظة تقديرية)',
+        color: Color(0xFF1565C0),
+        examples: ['يرملون (إدغام)'],
+      ));
+    }
+
+    // 6. الإخفاء الحقيقي: نون ساكنة أو تنوين قبل حرف من حروف
+    // الإخفاء الخمسة عشر — مشروطة بوجود النون فعلاً.
+    if (_hasNunBefore(ayahText, const {
+      'ص', 'ذ', 'ث', 'ك', 'ج', 'ش', 'ق', 'س', 'د', 'ط', 'ز', 'ف', 'ت',
+      'ض', 'ظ',
+    })) {
+      rules.add(const TajweedRule(
+        title: 'الإخفاء الحقيقي',
+        ruleType: 'إخفاء',
+        description: 'إخفاء النون الساكنة أو التنوين بغنة عند ملاقاة حرف من حروف الإخفاء الخمسة عشر. (ملاحظة تقديرية)',
+        color: Color(0xFF0D47A1),
+        examples: ['صف ذا ثنا... (إخفاء)'],
+      ));
+    }
 
     return rules;
+  }
+
+  /// هل توجد نون ساكنة (نْ) أو تنوين متبوعة بحرف من [letters] في
+  /// النص؟ تُفحص داخل الكلمة وعبر حدود الكلمات (تُحذف المسافات
+  /// أولاً، فـ«مِنْ قَبْلُ» تصبح «مِنْقَبْلُ» وتُطابَق).
+  static bool _hasNunBefore(String text, Set<String> letters) {
+    final compact = text.replaceAll(RegExp(r'\s+'), '');
+    for (final letter in letters) {
+      if (compact.contains('نْ$letter') ||
+          compact.contains('ً$letter') ||
+          compact.contains('ٌ$letter') ||
+          compact.contains('ٍ$letter')) {
+        return true;
+      }
+    }
+    return false;
   }
 }
