@@ -5,6 +5,7 @@ import 'package:speech_to_text/speech_to_text.dart' as stt;
 import 'package:miqat/features/quran/domain/quran_models.dart';
 import 'package:miqat/features/quran/domain/quran_text.dart';
 import 'package:miqat/features/hifz/data/arabic_normalizer.dart';
+import 'package:miqat/features/hifz/data/voice_ayah_search_service.dart';
 
 /// Module 4: البحث عن الآية بالصوت (Voice Ayah Search)
 /// Animated Bottom Sheet that listens via SpeechToText, displays live transcription,
@@ -35,9 +36,14 @@ class _VoiceSearchBottomSheetState extends State<VoiceSearchBottomSheet>
 
   bool _isInitialized = false;
   bool _isListening = false;
+  // التعرف الصوتي على الجهاز (أوفلاين): مثل شاشة التسميع تماماً.
+  // يُطلب onDevice: true عند الاستماع، مع اللغة ar_SA.
+  // إن لم يدعم الجهاز التعرف دون نت، يبقى البحث اليدوي بديلاً أوفلاين.
+  String _localeId = 'ar_SA';
   String _wordsSpoken = '';
   String? _errorMessage;
   List<Ayah> _matchedAyahs = [];
+  List<VoiceAyahSearchHit> _matchedHits = [];
 
   final TextEditingController _manualSearchCtrl = TextEditingController();
 
@@ -87,6 +93,20 @@ class _VoiceSearchBottomSheetState extends State<VoiceSearchBottomSheet>
       );
 
       if (mounted) {
+        // اختر لغة عربية متوفرة على الجهاز، ويفضّل ar_SA.
+        try {
+          final locales = await _speech.locales();
+          final ar = locales.firstWhere(
+            (l) => l.localeId == 'ar_SA',
+            orElse: () => locales.firstWhere(
+              (l) => l.localeId.startsWith('ar'),
+              orElse: () => stt.LocaleName('ar_SA', 'العربية'),
+            ),
+          );
+          _localeId = ar.localeId;
+        } catch (_) {
+          _localeId = 'ar_SA';
+        }
         setState(() {
           _isInitialized = available;
         });
@@ -115,12 +135,10 @@ class _VoiceSearchBottomSheetState extends State<VoiceSearchBottomSheet>
       _errorMessage = null;
       _wordsSpoken = '';
       _matchedAyahs = [];
+      _matchedHits = [];
     });
 
     await _speech.listen(
-      listenOptions: stt.SpeechListenOptions(
-        listenMode: stt.ListenMode.confirmation,
-      ),
       onResult: (result) {
         if (mounted) {
           setState(() {
@@ -129,6 +147,18 @@ class _VoiceSearchBottomSheetState extends State<VoiceSearchBottomSheet>
           _performSearch(result.recognizedWords);
         }
       },
+      listenOptions: stt.SpeechListenOptions(
+        listenMode: stt.ListenMode.confirmation,
+        localeId: _localeId,
+        listenFor: const Duration(seconds: 30),
+        pauseFor: const Duration(seconds: 5),
+        partialResults: true,
+        cancelOnError: false,
+        // طلب صريح: تعرف على الجهاز دون نت، مثل التسميع.
+        // إن لم يدعم الجهاز حزمة العربية دون نت، قد يفشل الاستماع
+        // ويبقى البحث اليدوي بالكتابة بديلاً أوفلاين.
+        onDevice: true,
+      ),
     );
   }
 
@@ -146,19 +176,11 @@ class _VoiceSearchBottomSheetState extends State<VoiceSearchBottomSheet>
       return;
     }
 
-    final results = <Ayah>[];
-    for (final surah in widget.quranData.surahs) {
-      for (final ayah in surah.ayahs) {
-        if (ArabicNormalizer.matches(cleanQuery, ayah.text)) {
-          results.add(ayah);
-          if (results.length >= 20) break; // Limit to top 20 for instant performance
-        }
-      }
-      if (results.length >= 20) break;
-    }
-
+    // بحث مرتب: العبارة الكاملة أولاً، ثم أعلى تغطية للكلمات.
+    final hits = VoiceAyahSearchService.search(widget.quranData, query);
     setState(() {
-      _matchedAyahs = results;
+      _matchedAyahs = hits.map((h) => h.ayah).toList();
+      _matchedHits = hits;
     });
   }
 
@@ -263,7 +285,7 @@ class _VoiceSearchBottomSheetState extends State<VoiceSearchBottomSheet>
                   ),
                   const SizedBox(height: 10),
                   Text(
-                    _isListening ? 'جاري الاستماع... انطق جزءاً من الآية' : 'اضغط على الميكروفون لبدء النطق',
+                    _isListening ? 'جاري الاستماع على الجهاز (أوفلاين)... انطق جزءاً من الآية' : 'اضغط على الميكروفون لبدء النطق',
                     style: TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w600,
@@ -367,6 +389,9 @@ class _VoiceSearchBottomSheetState extends State<VoiceSearchBottomSheet>
                       itemBuilder: (context, index) {
                         final ayah = _matchedAyahs[index];
                         final surah = widget.quranData.surah(ayah.surahNumber);
+                        final hit = index < _matchedHits.length
+                            ? _matchedHits[index]
+                            : null;
 
                         return Card(
                           margin: const EdgeInsets.only(bottom: 8),
@@ -389,7 +414,8 @@ class _VoiceSearchBottomSheetState extends State<VoiceSearchBottomSheet>
                             subtitle: Padding(
                               padding: const EdgeInsets.only(top: 4),
                               child: Text(
-                                '${surah.name} · الآية ${toArabicDigits(ayah.numberInSurah)} · صفحة ${toArabicDigits(ayah.page)}',
+                                hit?.mushafPosition ??
+                                    '${surah.name} · الآية ${toArabicDigits(ayah.numberInSurah)} · صفحة ${toArabicDigits(ayah.page)}',
                                 style: const TextStyle(fontSize: 12, color: Color(0xFF8C6D37), fontWeight: FontWeight.w600),
                               ),
                             ),
