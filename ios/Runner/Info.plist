@@ -47,5 +47,9 @@
 		<true/>
 		<key>UIStatusBarHidden</key>
 		<false/>
+		<key>NSMicrophoneUsageDescription</key>
+		<string>يحتاج ميقات إلى الميكروفون للتسميع الصوتي وتسجيل قراءتك أثناء التسميع، لتراجع أخطاءك لاحقاً من سجل «أخطائي». التسجيل يُحفظ على جهازك فقط ولا يُرسل إلى أي مكان.</string>
+		<key>NSSpeechRecognitionUsageDescription</key>
+		<string>يحتاج ميقات إلى التعرف الصوتي لمتابعة تسميعك كلمة كلمة والتنبيه على أخطاء الحفظ في موضعها. التعرف يعمل على جهازك دون إنترنت.</string>
 	</dict>
 </plist>
