@@ -1,0 +1,221 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:just_audio/just_audio.dart';
+import 'package:just_audio_background/just_audio_background.dart';
+
+import '../../../core/services/audio_download_service.dart';
+import '../domain/quran_models.dart';
+
+/// Comprehensive Audio Service for Quran Recitation with Smart Playback & Dio Downloading.
+class QuranAudioService {
+  QuranAudioService._();
+  static final QuranAudioService instance = QuranAudioService._();
+
+  static const String everyAyahBaseUrl =
+      'https://everyayah.com/data/Alafasy_128kbps/';
+  static const String mp3QuranBaseUrl =
+      'https://server8.mp3quran.net/afs/';
+  static const String alQuranCloudBaseUrl =
+      'https://cdn.islamic.network/quran/audio/128/ar.alafasy/';
+
+  // Surah 1 (Al-Fatiha) ayahs pre-bundled in assets
+  static final Set<int> _bundledAlFatihaAyahs = {1, 2, 3, 4, 5, 6, 7};
+
+  /// Returns 6-digit key: 3 digits for surah + 3 digits for ayah (e.g. 001001)
+  static String formatAyahKey(int surahNumber, int ayahNumberInSurah) {
+    final s = surahNumber.toString().padLeft(3, '0');
+    final a = ayahNumberInSurah.toString().padLeft(3, '0');
+    return '$s$a';
+  }
+
+  /// Formats 3-digit Surah key (e.g. 001)
+  static String formatSurahKey(int surahNumber) {
+    return surahNumber.toString().padLeft(3, '0');
+  }
+
+  /// Constructs the CORS-friendly EveryAyah streaming URL.
+  static String getEveryAyahUrl(int surahNumber, int ayahNumberInSurah) {
+    return '$everyAyahBaseUrl${formatAyahKey(surahNumber, ayahNumberInSurah)}.mp3';
+  }
+
+  /// Constructs the Surah-level MP3 streaming URL from Mp3Quran.
+  static String getSurahAudioUrl(int surahNumber) {
+    return '$mp3QuranBaseUrl${formatSurahKey(surahNumber)}.mp3';
+  }
+
+  /// Checks if an Ayah is available offline (bundled or downloaded).
+  Future<bool> isAyahOffline(Ayah ayah) async {
+    if (ayah.surahNumber == 1 && _bundledAlFatihaAyahs.contains(ayah.numberInSurah)) {
+      return true;
+    }
+    final fileName = '${formatAyahKey(ayah.surahNumber, ayah.numberInSurah)}.mp3';
+    return AudioDownloadService.instance.isDownloaded('ayahs', fileName);
+  }
+
+  /// Checks if all ayahs on a page are available offline.
+  Future<bool> isPageOffline(List<Ayah> ayahs) async {
+    if (ayahs.isEmpty) return false;
+    for (final ayah in ayahs) {
+      if (!await isAyahOffline(ayah)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /// Checks if a complete Surah MP3 is downloaded locally.
+  Future<bool> isSurahDownloaded(int surahNumber) async {
+    if (surahNumber == 1) return true; // Pre-bundled in assets
+    final fileName = '${formatSurahKey(surahNumber)}.mp3';
+    return AudioDownloadService.instance.isDownloaded('surahs', fileName);
+  }
+
+  /// Returns the set of all downloaded Surah numbers (including pre-bundled Surah 1).
+  Future<Set<int>> getDownloadedSurahs() async {
+    final downloaded = <int>{};
+    for (var i = 1; i <= 114; i++) {
+      if (await isSurahDownloaded(i)) {
+        downloaded.add(i);
+      }
+    }
+    return downloaded;
+  }
+
+  /// Smart AudioSource for an Ayah:
+  /// 1. Bundled asset (Al-Fatiha) -> instant offline playback.
+  /// 2. Locally downloaded file (via Dio & path_provider) -> offline playback.
+  /// 3. Online stream (EveryAyah CDN with CORS) -> fallback.
+  Future<AudioSource> resolveAyahAudioSource(Ayah ayah) async {
+    final key = formatAyahKey(ayah.surahNumber, ayah.numberInSurah);
+    final mediaItem = MediaItem(
+      id: 'ayah_${ayah.number}',
+      title: 'آية ${ayah.numberInSurah}',
+      artist: 'مشاري راشد العفاسي',
+      album: 'القرآن الكريم',
+    );
+
+    // 1. Asset check
+    if (ayah.surahNumber == 1 && _bundledAlFatihaAyahs.contains(ayah.numberInSurah)) {
+      return AudioSource.asset(
+        'assets/audio/$key.mp3',
+        tag: mediaItem,
+      );
+    }
+
+    // 2. Smart resolver (Local file or network)
+    final remoteUrl = getEveryAyahUrl(ayah.surahNumber, ayah.numberInSurah);
+    return AudioDownloadService.instance.resolveSmartAudioSource(
+      remoteUrl: remoteUrl,
+      category: 'ayahs',
+      fileName: '$key.mp3',
+      mediaId: 'ayah_${ayah.number}',
+      title: 'آية ${ayah.numberInSurah}',
+      artist: 'مشاري راشد العفاسي',
+      customTag: mediaItem,
+    );
+  }
+
+  /// Smart AudioSource for a complete Surah:
+  /// 1. If local file exists, plays offline from local storage.
+  /// 2. Otherwise streams from Mp3Quran servers.
+  Future<AudioSource> resolveSurahAudioSource(int surahNumber, {String? surahName}) async {
+    final key = formatSurahKey(surahNumber);
+    final remoteUrl = getSurahAudioUrl(surahNumber);
+    final displayName = surahName ?? 'سورة $surahNumber';
+
+    if (surahNumber == 1) {
+      // ignore: deprecated_member_use
+      return ConcatenatingAudioSource(
+        children: [1, 2, 3, 4, 5, 6, 7]
+            .map((a) => AudioSource.asset(
+                  'assets/audio/00100$a.mp3',
+                  tag: MediaItem(
+                    id: 'surah_1_ayah_$a',
+                    title: 'سورة الفاتحة - آية $a',
+                    artist: 'مشاري راشد العفاسي',
+                    album: 'سورة الفاتحة',
+                  ),
+                ))
+            .toList(),
+      );
+    }
+
+    return AudioDownloadService.instance.resolveSmartAudioSource(
+      remoteUrl: remoteUrl,
+      category: 'surahs',
+      fileName: '$key.mp3',
+      mediaId: 'surah_$surahNumber',
+      title: displayName,
+      artist: 'مشاري راشد العفاسي',
+      customTag: MediaItem(
+        id: 'surah_$surahNumber',
+        title: displayName,
+        artist: 'مشاري راشد العفاسي',
+        album: 'القرآن الكريم',
+      ),
+    );
+  }
+
+  /// Downloads all Ayahs of a given page using [Dio].
+  Future<void> downloadPage(
+    List<Ayah> ayahs, {
+    required void Function(double progress, String status) onProgress,
+  }) async {
+    if (kIsWeb || ayahs.isEmpty) return;
+
+    for (var i = 0; i < ayahs.length; i++) {
+      final ayah = ayahs[i];
+      final key = formatAyahKey(ayah.surahNumber, ayah.numberInSurah);
+      final fileName = '$key.mp3';
+
+      final exists = await AudioDownloadService.instance.isDownloaded('ayahs', fileName);
+      if (exists) {
+        onProgress((i + 1) / ayahs.length, 'آية ${ayah.numberInSurah} جاهزة محلياً');
+        continue;
+      }
+
+      onProgress(i / ayahs.length, 'جاري تنزيل الآية ${ayah.numberInSurah}...');
+      final url = getEveryAyahUrl(ayah.surahNumber, ayah.numberInSurah);
+
+      await AudioDownloadService.instance.downloadAudio(
+        url: url,
+        category: 'ayahs',
+        fileName: fileName,
+        onProgress: (p) {
+          final totalProgress = (i + p) / ayahs.length;
+          onProgress(totalProgress, 'جاري تنزيل الآية ${ayah.numberInSurah} (${(p * 100).toInt()}%)');
+        },
+      );
+
+      onProgress((i + 1) / ayahs.length, 'تم تنزيل الآية ${ayah.numberInSurah}');
+    }
+  }
+
+  /// Downloads a complete Surah MP3 file using [Dio].
+  Future<void> downloadSurah(
+    int surahNumber, {
+    required void Function(double progress) onProgress,
+  }) async {
+    final key = formatSurahKey(surahNumber);
+    final url = getSurahAudioUrl(surahNumber);
+
+    await AudioDownloadService.instance.downloadAudio(
+      url: url,
+      category: 'surahs',
+      fileName: '$key.mp3',
+      onProgress: onProgress,
+    );
+  }
+
+  /// Deletes a downloaded Surah MP3.
+  Future<bool> deleteSurah(int surahNumber) async {
+    final key = formatSurahKey(surahNumber);
+    return AudioDownloadService.instance.deleteAudio('surahs', '$key.mp3');
+  }
+
+  /// Calculates total size of downloaded Quran audio files in MB.
+  Future<double> calculateDownloadedAudioSizeMB() async {
+    return AudioDownloadService.instance.getDownloadedSizeMB();
+  }
+}
