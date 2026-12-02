@@ -1,11 +1,16 @@
 import 'dart:async';
 
+import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../../core/services/app_audio_service.dart';
+import '../../../../core/services/audio_download_service.dart';
 import '../../data/quran_audio_service.dart';
+import '../../data/quran_tts_service.dart';
 import '../../domain/quran_models.dart';
 import '../../domain/quran_text.dart';
 import '../providers/quran_providers.dart';
@@ -34,6 +39,19 @@ class _QuranAudioManagerScreenState
   int? _currentlyPlayingSurah;
 
   bool _isBatchDownloading = false;
+  CancelToken? _batchCancelToken;
+  int _batchTotal = 0;
+  int _batchDone = 0;
+
+  /// التحميل المجمّع على WiFi فقط (افتراضياً مفعّل لتفادي استهلاك
+  /// بيانات الجوال؛ يُحفظ في SharedPreferences).
+  bool _wifiOnly = true;
+  static const String _wifiOnlyKey = 'quran_audio_wifi_only';
+
+  /// السورة التي يُنطقها محرك TTS حالياً (بديل آلي عند غياب التلاوة)،
+  /// أو null.
+  int? _ttsSurah;
+  int _ttsAyahIndex = 0;
 
   @override
   void initState() {
@@ -53,8 +71,12 @@ class _QuranAudioManagerScreenState
   @override
   void dispose() {
     _playerSubscription?.cancel();
+    _batchCancelToken?.cancel();
     if (_currentlyPlayingSurah != null) {
       AppAudioService.instance.stop();
+    }
+    if (_ttsSurah != null) {
+      unawaited(QuranTtsService.instance.stop());
     }
     // Do NOT dispose _player (shared singleton)
     super.dispose();
@@ -64,16 +86,28 @@ class _QuranAudioManagerScreenState
     setState(() => _isLoading = true);
     final downloaded = await _audioService.getDownloadedSurahs();
     final size = await _audioService.calculateDownloadedAudioSizeMB();
+    final prefs = await SharedPreferences.getInstance();
     if (mounted) {
       setState(() {
         _downloadedSurahs = downloaded;
         _totalSizeMB = size;
+        _wifiOnly = prefs.getBool(_wifiOnlyKey) ?? true;
         _isLoading = false;
       });
     }
   }
 
-  Future<void> _downloadSingleSurah(int surahNumber) async {
+  Future<void> _setWifiOnly(bool value) async {
+    setState(() => _wifiOnly = value);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_wifiOnlyKey, value);
+  }
+
+  Future<void> _downloadSingleSurah(
+    int surahNumber, {
+    CancelToken? cancelToken,
+    bool silent = false,
+  }) async {
     if (_downloadProgress.containsKey(surahNumber)) return;
 
     setState(() {
@@ -90,6 +124,7 @@ class _QuranAudioManagerScreenState
             });
           }
         },
+        cancelToken: cancelToken,
       );
 
       final downloaded = await _audioService.getDownloadedSurahs();
@@ -100,26 +135,38 @@ class _QuranAudioManagerScreenState
           _downloadedSurahs = downloaded;
           _totalSizeMB = size;
         });
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('تم تنزيل سورة $surahNumber بنجاح للاستماع بدون إنترنت'),
-            backgroundColor: const Color(0xFF0B3D2E),
-            duration: const Duration(seconds: 2),
-          ),
-        );
+        if (!silent) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content:
+                  Text('تم تنزيل سورة $surahNumber بنجاح للاستماع بدون إنترنت'),
+              backgroundColor: const Color(0xFF0B3D2E),
+              duration: const Duration(seconds: 2),
+            ),
+          );
+        }
       }
     } catch (e) {
       if (mounted) {
         setState(() {
           _downloadProgress.remove(surahNumber);
         });
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('تعذر تنزيل السورة: $e'),
-            backgroundColor: Colors.red[800],
-          ),
-        );
+        if (!silent) {
+          final cancelled =
+              e is DioException && e.type == DioExceptionType.cancel;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                cancelled ? 'أُلغي تنزيل السورة' : 'تعذر تنزيل السورة: $e',
+              ),
+              backgroundColor:
+                  cancelled ? null : Colors.red[800],
+            ),
+          );
+        }
       }
+      // يعيد الخطأ ليوقف التحميل المجمّع عند الإلغاء.
+      if (e is DioException && e.type == DioExceptionType.cancel) rethrow;
     }
   }
 
@@ -141,25 +188,162 @@ class _QuranAudioManagerScreenState
     }
   }
 
-  /// Download batch of surahs (e.g. Mufassal or all surahs)
+  /// Download batch of surahs (e.g. Mufassal or all surahs).
+  /// يفحص الاتصال أولاً، ويحترم خيار «WiFi فقط»، ويقبل الإلغاء.
   Future<void> _startBatchDownload(List<int> surahNumbers) async {
     if (_isBatchDownloading) return;
-    setState(() => _isBatchDownloading = true);
 
-    var count = 0;
-    for (final num in surahNumbers) {
-      if (!_downloadedSurahs.contains(num)) {
-        await _downloadSingleSurah(num);
-        count++;
+    // 1) فحص الشبكة قبل تحميل مجمّع كبير.
+    final online = await AudioDownloadService.instance.hasNetwork();
+    if (!mounted) return;
+    if (!online) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'لا يوجد اتصال بالإنترنت الآن — لا يمكن تنزيل التلاوة. '
+            'جرّب لاحقاً عند توفر النت.',
+          ),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
+
+    // 2) خيار WiFi فقط: إن لم يكن الاتصال الحالي WiFi، اسأل قبل
+    // استهلاك بيانات الجوال (المصحف كاملاً نحو 1.2 غيغابايت).
+    if (_wifiOnly) {
+      final connectivity = await Connectivity().checkConnectivity();
+      if (mounted && !connectivity.contains(ConnectivityResult.wifi)) {
+        final proceed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('لست على WiFi'),
+            content: const Text(
+              'خيار «التحميل على WiFi فقط» مفعّل، وأنت الآن لست على '
+              'شبكة WiFi. تحميل السور قد يستهلك بيانات جوال كبيرة '
+              '(المصحف كاملاً نحو 1.2 غيغابايت).',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: const Text('إلغاء'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(true),
+                child: const Text('تحميل ببيانات الجوال'),
+              ),
+            ],
+          ),
+        );
+        if (proceed != true) return;
       }
     }
 
+    final pending =
+        surahNumbers.where((n) => !_downloadedSurahs.contains(n)).toList();
+    if (pending.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('كل السور المطلوبة محمّلة أصلاً')),
+      );
+      return;
+    }
+
+    final token = CancelToken();
+    setState(() {
+      _isBatchDownloading = true;
+      _batchCancelToken = token;
+      _batchTotal = pending.length;
+      _batchDone = 0;
+    });
+
+    var count = 0;
+    var cancelled = false;
+    for (final num in pending) {
+      if (token.isCancelled) {
+        cancelled = true;
+        break;
+      }
+      try {
+        await _downloadSingleSurah(num, cancelToken: token, silent: true);
+        count++;
+      } on DioException catch (e) {
+        if (e.type == DioExceptionType.cancel) {
+          cancelled = true;
+          break;
+        }
+        // فشل سورة واحدة (شبكة مثلاً) لا يوقف بقية الدفعة.
+        debugPrint('Batch download failed for surah $num: $e');
+      } catch (e) {
+        debugPrint('Batch download failed for surah $num: $e');
+      }
+      if (mounted) setState(() => _batchDone = count);
+    }
+
     if (mounted) {
-      setState(() => _isBatchDownloading = false);
+      setState(() {
+        _isBatchDownloading = false;
+        _batchCancelToken = null;
+      });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('اكتمل تنزيل $count سورة للاستماع بدون نت'),
+          content: Text(
+            cancelled
+                ? 'أُلغي التحميل المجمّع بعد تنزيل $count سورة'
+                : 'اكتمل تنزيل $count سورة للاستماع بدون نت',
+          ),
           backgroundColor: const Color(0xFF0B3D2E),
+        ),
+      );
+    }
+  }
+
+  void _cancelBatchDownload() {
+    _batchCancelToken?.cancel();
+  }
+
+  /// النطق الآلي (TTS) لسورة غير محمّلة: بديل عند غياب التلاوة
+  /// والإنترنت. نطق آلي وليس تلاوة — يُوضَّح للمستخدم صراحة.
+  Future<void> _playTtsSurah(Surah surah) async {
+    if (_ttsSurah == surah.number) {
+      await QuranTtsService.instance.stop();
+      if (mounted) setState(() => _ttsSurah = null);
+      return;
+    }
+    if (_currentlyPlayingSurah != null) {
+      await AppAudioService.instance.stop();
+      if (mounted) setState(() => _currentlyPlayingSurah = null);
+    }
+    final ok = await QuranTtsService.instance.speakSurah(
+      surah.ayahs,
+      onAyahStarted: (i) {
+        if (mounted) setState(() => _ttsAyahIndex = i);
+      },
+      onDone: () {
+        if (mounted) setState(() => _ttsSurah = null);
+      },
+    );
+    if (!mounted) return;
+    if (ok) {
+      setState(() {
+        _ttsSurah = surah.number;
+        _ttsAyahIndex = 0;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'هذا نطق آلي (TTS) وليس تلاوة — للاستماع للتلاوة حمّل '
+            'السورة عند توفر الإنترنت.',
+          ),
+          duration: Duration(seconds: 4),
+        ),
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'لا يتوفر صوت عربي للنطق الآلي في هذا الجهاز. '
+            'ثبّت صوتاً عربياً من إعدادات الجهاز أو حمّل التلاوة عند توفر النت.',
+          ),
         ),
       );
     }
@@ -171,6 +355,11 @@ class _QuranAudioManagerScreenState
       await AppAudioService.instance.stop();
       setState(() => _currentlyPlayingSurah = null);
       return;
+    }
+    // أوقف النطق الآلي قبل بدء التلاوة.
+    if (_ttsSurah != null) {
+      await QuranTtsService.instance.stop();
+      if (mounted) setState(() => _ttsSurah = null);
     }
 
     try {
@@ -241,7 +430,9 @@ class _QuranAudioManagerScreenState
   }
 
   Widget _buildOverviewCard(List<Surah> allSurahs) {
-    final downloadedCount = _downloadedSurahs.length + 1; // +1 for pre-bundled Al-Fatiha
+    // getDownloadedSurahs تشمل الفاتحة أصلاً (مدمجة)، فلا +1 هنا
+    // (كان +1 يعدّها مرتين).
+    final downloadedCount = _downloadedSurahs.length;
     final totalSurahs = allSurahs.length;
 
     return Container(
@@ -283,6 +474,57 @@ class _QuranAudioManagerScreenState
             'المساحة المستخدمة حالياً: ${_totalSizeMB.toStringAsFixed(1)} ميجابايت (سورة الفاتحة مدمجة جاهزة أوفلاين تلقائياً)',
             style: const TextStyle(color: Color(0xFFE0E0E0), fontSize: 13),
           ),
+          const SizedBox(height: 4),
+          Text(
+            'تحميل المصحف كاملاً نحو ${(QuranAudioService.estimatedFullQuranSizeMB / 1024).toStringAsFixed(1)} غيغابايت (تقدير) — تأكد من المساحة والاتصال قبل التحميل المجمّع. السور غير المحمّلة تحتاج إنترنت للبث، أو النطق الآلي (ليس تلاوة) دون نت.',
+            style: const TextStyle(color: Color(0xFFE0E0E0), fontSize: 12),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              const Icon(Icons.wifi, color: Color(0xFFC5A059), size: 18),
+              const SizedBox(width: 6),
+              const Expanded(
+                child: Text(
+                  'التحميل المجمّع على WiFi فقط',
+                  style: TextStyle(color: Colors.white, fontSize: 13),
+                ),
+              ),
+              Switch(
+                value: _wifiOnly,
+                activeColor: const Color(0xFFC5A059),
+                onChanged: _isBatchDownloading ? null : _setWifiOnly,
+              ),
+            ],
+          ),
+          if (_isBatchDownloading) ...[
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: LinearProgressIndicator(
+                    value: _batchTotal > 0 ? _batchDone / _batchTotal : null,
+                    backgroundColor: Colors.white24,
+                    valueColor:
+                        const AlwaysStoppedAnimation(Color(0xFFC5A059)),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  '$_batchDone من $_batchTotal سورة',
+                  style: const TextStyle(color: Colors.white, fontSize: 12),
+                ),
+                TextButton.icon(
+                  onPressed: _cancelBatchDownload,
+                  icon: const Icon(Icons.cancel, color: Colors.white, size: 16),
+                  label: const Text(
+                    'إلغاء',
+                    style: TextStyle(color: Colors.white, fontSize: 12),
+                  ),
+                ),
+              ],
+            ),
+          ],
           const SizedBox(height: 14),
           Wrap(
             spacing: 8,
@@ -424,7 +666,9 @@ class _QuranAudioManagerScreenState
             : Text(
                 isDownloaded
                     ? (isAlFatiha ? 'مدمجة في التطبيق (أوفلاين دائم)' : 'محملة محلياً (جاهزة أوفلاين ✓)')
-                    : '${surah.ayahs.length} آية • اضغط للتنزيل للاستماع بدون نت',
+                    : _ttsSurah == surah.number
+                        ? 'يُنطق آلياً الآن — آية ${toArabicDigits(_ttsAyahIndex + 1)} من ${toArabicDigits(surah.ayahs.length)} (نطق آلي وليس تلاوة)'
+                        : '${surah.ayahs.length} آية • تحتاج نت للبث — حمّلها للأوفلاين أو استمع بالنطق الآلي',
                 style: TextStyle(
                   fontSize: 12,
                   color: isDownloaded ? const Color(0xFF0B3D2E) : Colors.grey[600],
@@ -457,6 +701,19 @@ class _QuranAudioManagerScreenState
                 child: CircularProgressIndicator(strokeWidth: 2),
               ),
             ] else ...[
+              // نطق آلي (TTS) دون نت للسور غير المحمّلة — ليس تلاوة.
+              IconButton(
+                tooltip: _ttsSurah == surah.number
+                    ? 'إيقاف النطق الآلي'
+                    : 'استمع بالنطق الآلي (ليس تلاوة)',
+                icon: Icon(
+                  _ttsSurah == surah.number
+                      ? Icons.stop_circle
+                      : Icons.record_voice_over,
+                  color: const Color(0xFF0B3D2E),
+                ),
+                onPressed: () => _playTtsSurah(surah),
+              ),
               IconButton(
                 tooltip: 'تنزيل للاستماع بدون نت',
                 icon: const Icon(Icons.download, color: Color(0xFF0B3D2E)),
