@@ -1,7 +1,12 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart' hide TextDirection;
+import 'package:just_audio/just_audio.dart';
+import 'package:just_audio_background/just_audio_background.dart';
 
+import 'package:miqat/core/services/app_audio_service.dart';
 import 'package:miqat/features/quran/domain/quran_text.dart';
 import 'package:miqat/features/hifz/data/mistakes_store.dart';
 import 'package:miqat/features/hifz/domain/memorization_models.dart';
@@ -22,6 +27,9 @@ class _MistakesLogScreenState extends State<MistakesLogScreen> {
   List<HifzMistake> _mistakes = [];
   bool _isLoading = true;
 
+  /// معرّف الخطأ الذي يُشغَّل تسجيله الصوتي حالياً، أو null.
+  String? _playingMistakeId;
+
   @override
   void initState() {
     super.initState();
@@ -32,7 +40,53 @@ class _MistakesLogScreenState extends State<MistakesLogScreen> {
   @override
   void dispose() {
     _store.countNotifier.removeListener(_loadMistakes);
+    if (_playingMistakeId != null) {
+      AppAudioService.instance.stop();
+    }
     super.dispose();
+  }
+
+  /// يشغّل تسجيل الجلسة الصوتي المرتبط بالخطأ أو يوقفه.
+  /// الملف تسجيل الجلسة كاملة (وليس مقطع الكلمة وحدها)، فيسمع
+  /// المستخدم قراءته عند موضع الخطأ ضمن سياقها.
+  Future<void> _togglePlayMistakeAudio(HifzMistake mistake) async {
+    if (mistake.audioPath.isEmpty) return;
+    if (_playingMistakeId == mistake.id) {
+      await AppAudioService.instance.stop();
+      if (mounted) setState(() => _playingMistakeId = null);
+      return;
+    }
+    final file = File(mistake.audioPath);
+    if (!await file.exists()) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('ملف التسجيل الصوتي غير موجود على الجهاز.'),
+          ),
+        );
+      }
+      return;
+    }
+    try {
+      await AppAudioService.instance.playSource(
+        AudioSource.file(
+          mistake.audioPath,
+          tag: MediaItem(
+            id: 'mistake_${mistake.id}',
+            title: 'تسجيل التسميع — ${mistake.wordText}',
+            artist: 'ميقات',
+          ),
+        ),
+        contextId: 'mistake_${mistake.id}',
+      );
+      if (mounted) setState(() => _playingMistakeId = mistake.id);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('تعذر تشغيل التسجيل: $e')),
+        );
+      }
+    }
   }
 
   Future<void> _loadMistakes() async {
@@ -215,10 +269,100 @@ class _MistakesLogScreenState extends State<MistakesLogScreen> {
           ),
           const SizedBox(height: 10),
 
+          // تفاصيل الخطأ: نوعه، وما قيل، وملاحظة التجويد، وتقدم المراجعة.
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              if (mistake.type != HifzMistakeType.unknown)
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFEBEE),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    mistake.type.label,
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.bold,
+                      color: Color(0xFFD32F2F),
+                    ),
+                  ),
+                ),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFAF7EE),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xFFE5D4A3)),
+                ),
+                child: Text(
+                  'صحيحة متتالية: ${toArabicDigits(mistake.consecutiveCorrect)} / ٣',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF8C6D37),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (mistake.spokenText.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              'قيل: "${mistake.spokenText}"',
+              style: const TextStyle(
+                fontSize: 13,
+                color: Color(0xFFB71C1C),
+                height: 1.5,
+              ),
+            ),
+          ],
+          if (mistake.tajweedNote.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              mistake.tajweedNote,
+              style: const TextStyle(
+                fontSize: 12,
+                color: Color(0xFF6D4C41),
+                height: 1.5,
+              ),
+            ),
+          ],
+          const SizedBox(height: 10),
+
           // Actions
           Row(
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
+              // Play the session recording for this mistake, when one
+              // was captured (the file holds the whole session, so the
+              // user hears the recitation in context).
+              if (mistake.audioPath.isNotEmpty)
+                TextButton.icon(
+                  icon: Icon(
+                    _playingMistakeId == mistake.id
+                        ? Icons.stop_rounded
+                        : Icons.play_arrow_rounded,
+                    size: 16,
+                    color: const Color(0xFF0B3D2E),
+                  ),
+                  label: Text(
+                    _playingMistakeId == mistake.id
+                        ? 'إيقاف التسجيل'
+                        : 'استمع لتسجيلي',
+                    style: const TextStyle(
+                      color: Color(0xFF0B3D2E),
+                      fontSize: 13,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  onPressed: () => _togglePlayMistakeAudio(mistake),
+                ),
+              if (mistake.audioPath.isNotEmpty) const SizedBox(width: 8),
               // Go to Ayah
               TextButton.icon(
                 icon: const Icon(Icons.open_in_new_rounded, size: 16, color: Color(0xFF0B3D2E)),
@@ -228,21 +372,34 @@ class _MistakesLogScreenState extends State<MistakesLogScreen> {
                 },
               ),
               const SizedBox(width: 8),
-              // Mark as Mastered
+              // Recite this ayah now
+              TextButton.icon(
+                icon: const Icon(Icons.mic_rounded, size: 16, color: Color(0xFF1565C0)),
+                label: const Text('سمّع الآن', style: TextStyle(color: Color(0xFF1565C0), fontSize: 13, fontWeight: FontWeight.bold)),
+                onPressed: () {
+                  context.push(
+                    '/hifz/tasmee?surah=${mistake.surahId}&fromAyah=${mistake.ayahNumber}&toAyah=${mistake.ayahNumber}',
+                  );
+                },
+              ),
+              const SizedBox(width: 8),
+              // Mark one correct review (3 in a row masters the word)
               OutlinedButton.icon(
                 icon: const Icon(Icons.check_circle_outline_rounded, size: 16, color: Color(0xFF2E7D32)),
-                label: const Text('تم الإتقان', style: TextStyle(color: Color(0xFF2E7D32), fontSize: 13, fontWeight: FontWeight.bold)),
+                label: const Text('أتقنتها', style: TextStyle(color: Color(0xFF2E7D32), fontSize: 13, fontWeight: FontWeight.bold)),
                 style: OutlinedButton.styleFrom(
                   side: const BorderSide(color: Color(0xFF2E7D32)),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                 ),
                 onPressed: () async {
-                  await _store.removeMistake(mistake.id);
+                  final mastered = await _store.markCorrect(mistake.id);
                   if (mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('بارك الله فيك، تم إتقان الكلمة وحذفها من سجل الأخطاء.'),
-                        duration: Duration(seconds: 2),
+                      SnackBar(
+                        content: Text(mastered
+                            ? 'بارك الله فيك، أتقنت الكلمة 3 مرات وحُذفت من سجل الأخطاء.'
+                            : 'أحسنت! سُجلت إجابة صحيحة — أجب صحيحاً 3 مرات متتالية ليتقن الخطأ ويزول.'),
+                        duration: const Duration(seconds: 2),
                       ),
                     );
                   }
