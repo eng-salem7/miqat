@@ -7,6 +7,7 @@ import '../../data/quran_repository.dart';
 import '../../domain/quran_models.dart';
 import '../../domain/quran_text.dart';
 import '../providers/quran_providers.dart';
+import 'mutashabihat_screen.dart';
 import 'quran_audio_manager_screen.dart';
 import '../../../hifz/presentation/widgets/voice_search_bottom_sheet.dart';
 
@@ -108,10 +109,11 @@ class _QuranHomeScreenState extends ConsumerState<QuranHomeScreen> {
 
   Widget _surahTab(QuranData data) {
     return ListView.builder(
-      itemCount: data.surahs.length + 1,
+      itemCount: data.surahs.length + 2,
       itemBuilder: (context, index) {
         if (index == 0) return _resumeCard();
-        final surah = data.surahs[index - 1];
+        if (index == 1) return _mutashabihatCard(data);
+        final surah = data.surahs[index - 2];
         final isMeccan = surah.revelationType == 'Meccan';
         final revelationIcon = isMeccan ? Icons.account_balance : Icons.mosque;
         final revelationLabel = isMeccan ? 'مكية' : 'مدنية';
@@ -144,6 +146,38 @@ class _QuranHomeScreenState extends ConsumerState<QuranHomeScreen> {
           onTap: () => _openPage(surah.ayahs.first.page),
         );
       },
+    );
+  }
+
+  /// بطاقة قسم «المتشابهات»: آيات تشترك في عبارات متطابقة أو متقاربة.
+  Widget _mutashabihatCard(QuranData data) {
+    return Card(
+      child: ListTile(
+        leading: Container(
+          padding: const EdgeInsets.all(8),
+          decoration: const BoxDecoration(
+            color: Color(0xFF6A1B9A),
+            shape: BoxShape.circle,
+          ),
+          child: const Icon(Icons.copy_all_rounded, color: Colors.white, size: 20),
+        ),
+        title: const Text(
+          'المتشابهات',
+          style: TextStyle(fontWeight: FontWeight.bold),
+        ),
+        subtitle: const Text(
+          'آيات تشترك في عبارات متطابقة — تصفّحها سورة سورة، أو اضغط على أي آية في المصحف لعرض شبيهاتها',
+        ),
+        trailing: const Icon(Icons.chevron_left_rounded),
+        onTap: () {
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => MutashabihatScreen(data: data),
+            ),
+          );
+        },
+      ),
     );
   }
 

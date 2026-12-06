@@ -17,6 +17,7 @@ import '../../data/tafsir_service.dart';
 import '../../domain/quran_models.dart';
 import '../../domain/quran_text.dart';
 import '../providers/quran_providers.dart';
+import '../widgets/mutashabihat_sheet.dart';
 import 'quran_audio_manager_screen.dart';
 import '../../../../services/misbar_recitation_service.dart';
 import '../../../hifz/data/arabic_normalizer.dart';
@@ -1426,7 +1427,24 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                                           ),
                                           const SizedBox(width: 8),
 
-                                          // 5. Ayah Options Menu
+                                          // 5. المتشابهات
+                                          ActionChip(
+                                            avatar: const Icon(Icons.copy_all_rounded, color: Color(0xFF6A1B9A), size: 16),
+                                            label: const Text('المتشابهات'),
+                                            labelStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF6A1B9A)),
+                                            backgroundColor: Colors.white,
+                                            side: const BorderSide(color: Color(0xFFE5D4A3)),
+                                            onPressed: () {
+                                              Navigator.pop(ctx);
+                                              final data = ref.read(quranDataProvider).valueOrNull;
+                                              if (data != null) {
+                                                _showMutashabihatSheet(ayah, data);
+                                              }
+                                            },
+                                          ),
+                                          const SizedBox(width: 8),
+
+                                          // 6. Ayah Options Menu
                                           ActionChip(
                                             avatar: const Icon(Icons.more_horiz_rounded, color: Color(0xFF0B3D2E), size: 16),
                                             label: const Text('المزيد'),
@@ -1674,6 +1692,20 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
   }
 
   /// Opens the interactive Ayah Context Menu BottomSheet with Tafsir and Tajweed options.
+  /// يعرض ورقة «المتشابهات» لآية ما. الضغط على آية شبيهة ينتقل إليها
+  /// داخل نفس المصحف (قفز بالصفحة) بدل دفع شاشة جديدة فوقها.
+  void _showMutashabihatSheet(Ayah ayah, QuranData data) {
+    MutashabihatSheet.show(
+      context,
+      data: data,
+      ayah: ayah,
+      onNavigate: (target) {
+        if (target.page == _currentPage) return;
+        _controller.jumpToPage(target.page - 1);
+      },
+    );
+  }
+
   void _showAyahMenu(Ayah ayah, QuranData data, List<Ayah> pageAyahs) {
     final surah = data.surah(ayah.surahNumber);
     final bookmarks = ref.read(bookmarksProvider);
@@ -1842,7 +1874,25 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                   },
                 ),
 
-                // Option 5: Bookmark
+                // Option 5: المتشابهات
+                ListTile(
+                  leading: Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF6A1B9A).withAlpha(18),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(Icons.copy_all_rounded, color: Color(0xFF6A1B9A)),
+                  ),
+                  title: const Text('المتشابهات', style: TextStyle(fontWeight: FontWeight.bold)),
+                  subtitle: const Text('عرض الآيات التي تشترك مع هذه الآية في عبارات متطابقة'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _showMutashabihatSheet(ayah, data);
+                  },
+                ),
+
+                // Option 6: Bookmark
                 ListTile(
                   leading: Container(
                     padding: const EdgeInsets.all(8),
