@@ -450,6 +450,7 @@ class _StoryDetailsScreenState extends State<StoryDetailsScreen> {
               );
             },
           ),
+          const ThemeToggleButton(),
         ],
       ),
       floatingActionButton: _showBackToTop

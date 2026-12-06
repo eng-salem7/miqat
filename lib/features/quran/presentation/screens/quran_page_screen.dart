@@ -2030,6 +2030,7 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
             },
             orElse: () => const SizedBox.shrink(),
           ),
+          const ThemeToggleButton(),
         ],
       ),
       floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../../app/theme/app_theme.dart';
 import '../../data/comprehensive_adhkar_data.dart';
 import '../../domain/adhkar_models.dart';
 
@@ -82,6 +83,7 @@ class _AdhkarReadingScreenState extends State<AdhkarReadingScreen> {
             icon: const Icon(Icons.refresh_rounded),
             onPressed: _resetAll,
           ),
+          const ThemeToggleButton(),
         ],
       ),
       body: Directionality(

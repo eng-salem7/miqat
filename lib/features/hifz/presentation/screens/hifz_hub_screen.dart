@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import 'package:miqat/app/theme/app_theme.dart';
 import 'package:miqat/features/quran/domain/quran_text.dart';
 import 'package:miqat/features/quran/presentation/providers/quran_providers.dart';
 import 'package:miqat/features/hifz/data/memorization_store.dart';
@@ -96,6 +97,7 @@ class _HifzHubScreenState extends ConsumerState<HifzHubScreen> {
               );
             },
           ),
+          const ThemeToggleButton(),
         ],
       ),
       body: _isLoading

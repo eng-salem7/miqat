@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../../app/theme/app_theme.dart';
 import '../../../../core/services/app_audio_service.dart';
 import '../../../../core/services/audio_download_service.dart';
 import '../../data/quran_audio_service.dart';
@@ -392,6 +393,7 @@ class _QuranAudioManagerScreenState
             icon: const Icon(Icons.refresh),
             onPressed: _loadState,
           ),
+          const ThemeToggleButton(),
         ],
       ),
       body: _isLoading

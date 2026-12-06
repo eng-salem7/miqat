@@ -65,6 +65,7 @@ class _HadithReaderScreenState extends State<HadithReaderScreen> {
             icon: const Icon(Icons.text_increase),
             onPressed: _fontSize < 28 ? () => setState(() => _fontSize += 2) : null,
           ),
+          const ThemeToggleButton(),
         ],
       ),
       body: _isLoading

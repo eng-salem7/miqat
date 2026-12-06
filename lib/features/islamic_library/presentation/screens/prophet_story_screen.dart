@@ -416,6 +416,7 @@ class _ProphetStoryScreenState extends State<ProphetStoryScreen> {
             icon: const Icon(Icons.text_increase),
             onPressed: _fontSize < 28 ? () => setState(() => _fontSize += 2) : null,
           ),
+          const ThemeToggleButton(),
         ],
       ),
       bottomNavigationBar: (currentChapter != null && (_isTtsPlaying || _isTtsPaused))

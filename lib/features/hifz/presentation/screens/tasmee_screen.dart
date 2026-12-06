@@ -1129,6 +1129,7 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
               icon: const Icon(Icons.stop_rounded),
               onPressed: _stopSession,
             ),
+          const ThemeToggleButton(),
         ],
       ),
       body: quranDataAsync.when(

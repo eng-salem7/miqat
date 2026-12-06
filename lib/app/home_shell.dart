@@ -3,10 +3,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../features/adhkar/presentation/screens/adhkar_list_screen.dart';
+import '../features/hifz/presentation/screens/hifz_hub_screen.dart';
 import '../features/islamic_library/presentation/screens/islamic_library_screen.dart';
 import '../features/prayer_times/presentation/screens/prayer_times_screen.dart';
 import '../features/quran/presentation/screens/quran_home_screen.dart';
-import '../features/tasbeeh/presentation/screens/tasbeeh_screen.dart';
 import 'theme/app_theme.dart';
 
 class HomeShell extends ConsumerStatefulWidget {
@@ -181,7 +181,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
           QuranHomeScreen(),
           IslamicLibraryScreen(),
           AdhkarListScreen(),
-          TasbeehScreen(),
+          HifzHubScreen(),
         ],
       ),
       bottomNavigationBar: NavigationBar(
@@ -209,9 +209,9 @@ class _HomeShellState extends ConsumerState<HomeShell> {
             label: 'الأذكار',
           ),
           NavigationDestination(
-            icon: Icon(Icons.touch_app_outlined),
-            selectedIcon: Icon(Icons.touch_app_rounded),
-            label: 'التسبيح',
+            icon: Icon(Icons.psychology_outlined),
+            selectedIcon: Icon(Icons.psychology_rounded),
+            label: 'الحفظ',
           ),
         ],
       ),

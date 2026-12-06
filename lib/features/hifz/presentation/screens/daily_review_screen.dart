@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import 'package:miqat/app/theme/app_theme.dart';
 import 'package:miqat/features/quran/domain/quran_text.dart';
 import 'package:miqat/features/quran/presentation/providers/quran_providers.dart';
 import 'package:miqat/features/hifz/data/daily_review_service.dart';
@@ -143,6 +144,7 @@ class _DailyReviewScreenState extends ConsumerState<DailyReviewScreen> {
         backgroundColor: const Color(0xFF0B3D2E),
         foregroundColor: const Color(0xFFECE4D1),
         elevation: 0,
+        actions: const [ThemeToggleButton()],
       ),
       body: _isLoading
           ? const Center(

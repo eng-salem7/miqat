@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../../app/theme/app_theme.dart';
+
 /// Screen displaying App information, Developer profile, and privacy-clean direct contact buttons.
 /// Follows strict privacy rule: NO raw phone numbers or usernames are displayed as visible text.
 class AboutDeveloperScreen extends StatelessWidget {
@@ -40,7 +42,7 @@ class AboutDeveloperScreen extends StatelessWidget {
         backgroundColor: const Color(0xFF0B3D2E),
         foregroundColor: const Color(0xFFECE4D1),
         elevation: 0,
-        actions: const [],
+        actions: const [ThemeToggleButton()],
       ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),

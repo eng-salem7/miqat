@@ -171,6 +171,7 @@ class _NamesOfAllahScreenState extends State<NamesOfAllahScreen> {
           'أسماء الله الحسنى ومعانيها',
           style: TextStyle(fontFamily: 'Amiri', fontWeight: FontWeight.bold),
         ),
+        actions: const [ThemeToggleButton()],
       ),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())

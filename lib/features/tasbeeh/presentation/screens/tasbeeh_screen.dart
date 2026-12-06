@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../app/theme/app_theme.dart';
 import '../../../adhkar/data/adhkar_data.dart';
+import '../../../quran/domain/quran_text.dart';
 import '../providers/tasbeeh_providers.dart';
 
 class TasbeehScreen extends ConsumerWidget {
@@ -18,7 +20,10 @@ class TasbeehScreen extends ConsumerWidget {
     final dhikr = adhkarList[selected];
 
     return Scaffold(
-      appBar: AppBar(title: const Text('المسبحة الإلكترونية')),
+      appBar: AppBar(
+        title: const Text('المسبحة الإلكترونية'),
+        actions: const [ThemeToggleButton()],
+      ),
       body: SafeArea(
         child: LayoutBuilder(
           builder: (context, constraints) {
@@ -55,7 +60,7 @@ class TasbeehScreen extends ConsumerWidget {
                       const SizedBox(height: 8),
                       FittedBox(
                         child: Text(
-                          '$count',
+                          toArabicDigits(count),
                           style: Theme.of(context).textTheme.displayLarge?.copyWith(
                                 fontWeight: FontWeight.bold,
                                 color: const Color(0xFF0B3D2E),

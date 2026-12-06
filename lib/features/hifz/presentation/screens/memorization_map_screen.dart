@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import 'package:miqat/app/theme/app_theme.dart';
 import 'package:miqat/features/quran/domain/quran_models.dart';
 import 'package:miqat/features/quran/domain/quran_text.dart';
 import 'package:miqat/features/quran/presentation/providers/quran_providers.dart';
@@ -61,6 +62,7 @@ class _MemorizationMapScreenState extends ConsumerState<MemorizationMapScreen> {
         backgroundColor: const Color(0xFF0B3D2E),
         foregroundColor: const Color(0xFFECE4D1),
         elevation: 0,
+        actions: const [ThemeToggleButton()],
       ),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator(color: Color(0xFF0B3D2E)))

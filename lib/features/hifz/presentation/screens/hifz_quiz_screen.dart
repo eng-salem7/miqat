@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'package:miqat/app/theme/app_theme.dart';
 import 'package:miqat/features/quran/domain/quran_text.dart';
 import 'package:miqat/features/hifz/data/mistakes_store.dart';
 import 'package:miqat/features/hifz/domain/memorization_models.dart';
@@ -66,6 +67,7 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
         backgroundColor: const Color(0xFF0B3D2E),
         foregroundColor: const Color(0xFFECE4D1),
         elevation: 0,
+        actions: const [ThemeToggleButton()],
       ),
       body: isCompleted ? _buildCompletionScreen() : _buildQuestionScreen(),
     );

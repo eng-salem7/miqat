@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../../app/theme/app_theme.dart';
 import '../../data/quran_audio_service.dart';
 import '../../data/quran_repository.dart';
 import '../../domain/quran_models.dart';
@@ -59,6 +60,7 @@ class _QuranHomeScreenState extends ConsumerState<QuranHomeScreen> {
                 );
               },
             ),
+            const ThemeToggleButton(),
           ],
           bottom: const TabBar(
             tabs: [

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../../app/theme/app_theme.dart';
 import '../../data/mutashabihat_service.dart';
 import '../../domain/quran_models.dart';
 import '../../domain/quran_text.dart';
@@ -76,6 +77,7 @@ class _MutashabihatScreenState extends State<MutashabihatScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('المتشابهات'),
+        actions: const [ThemeToggleButton()],
       ),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,

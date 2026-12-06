@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
+import '../../../../app/theme/app_theme.dart';
 import '../../data/comprehensive_adhkar_data.dart';
 import '../../domain/adhkar_models.dart';
+import '../../../tasbeeh/presentation/screens/tasbeeh_screen.dart';
 import 'adhkar_reading_screen.dart';
 
 /// Shows categories of Adhkar with quick navigation to specific reading sessions.
@@ -40,12 +42,104 @@ class _AdhkarListScreenState extends State<AdhkarListScreen> {
             style: TextStyle(fontWeight: FontWeight.bold),
           ),
         ),
-        actions: const [],
+        actions: const [ThemeToggleButton()],
       ),
       body: Directionality(
         textDirection: TextDirection.rtl,
         child: Column(
           children: [
+            // بطاقة التسبيح: المسبحة الإلكترونية داخل الأذكار بعد نقلها
+            // من الشريط السفلي (حلّ محلها تبويب الحفظ).
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+              child: Card(
+                elevation: 2,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                  side: BorderSide(
+                    color: Theme.of(context).colorScheme.primary.withAlpha(80),
+                  ),
+                ),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(16),
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => const TasbeehScreen(),
+                      ),
+                    );
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            color: Theme.of(context)
+                                .colorScheme
+                                .primary
+                                .withAlpha(18),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .primary
+                                  .withAlpha(30),
+                            ),
+                          ),
+                          child: Icon(
+                            Icons.touch_app_rounded,
+                            color: Theme.of(context).colorScheme.primary,
+                            size: 24,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                'التسبيح',
+                                style: TextStyle(
+                                  fontFamily: 'Amiri',
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.bold,
+                                  color: Theme.of(context).colorScheme.primary,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'المسبحة الإلكترونية — سبّح وعدّادك محفوظ',
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onSurface
+                                      .withAlpha(170),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Icon(
+                          Icons.arrow_forward_ios,
+                          size: 13,
+                          color: Theme.of(context).colorScheme.primary,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+
             // Search Bar
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),

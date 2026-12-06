@@ -58,6 +58,7 @@ class _IslamicLibraryScreenState extends ConsumerState<IslamicLibraryScreen>
           'المكتبة الإسلامية الشاملة',
           style: TextStyle(fontFamily: 'Amiri', fontWeight: FontWeight.bold),
         ),
+        actions: const [ThemeToggleButton()],
         bottom: TabBar(
           controller: _tabController,
           isScrollable: false,
