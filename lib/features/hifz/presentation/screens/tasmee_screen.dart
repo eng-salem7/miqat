@@ -12,6 +12,7 @@ import 'package:miqat/features/quran/domain/quran_models.dart';
 import 'package:miqat/features/quran/domain/quran_text.dart';
 import 'package:miqat/features/quran/presentation/providers/quran_providers.dart';
 import 'package:miqat/features/hifz/data/arabic_speech_pack_service.dart';
+import 'package:miqat/features/hifz/data/tasmee_speech_settings.dart';
 import 'package:miqat/features/hifz/data/hifz_audio_recorder.dart';
 import 'package:miqat/features/hifz/data/mistakes_store.dart';
 import 'package:miqat/features/hifz/data/recitation_engine.dart';
@@ -30,12 +31,15 @@ import 'package:miqat/services/misbar_recitation_service.dart';
 /// لا تغني عن القراءة على معلّم متقن.
 ///
 /// قيد الحزمة العربية: التسميع الصوتي دون إنترنت يتطلب حزمة التعرف
-/// الصوتي العربية مثبّتة على الجهاز، والتطبيق «يُلزم» بها: لا يبدأ
-/// جلسة صوتية دون نت قبل تثبيتها، بل يعرض شاشة تنزيلها أولاً (انظر
-/// ArabicSpeechPackService). أندرويد لا يسمح لتطبيق خارجي بتنزيل
-/// الحزمة بنفسه، فالتطبيق يفتح صفحة التنزيل الرسمية في إعدادات
-/// النظام؛ التنزيل يحتاج إنترنت مرة واحدة فقط، وبعدها يعمل التسميع
-/// دون إنترنت تماماً. البديل الوحيد دون الحزمة هو «نمط مسبار».
+/// الصوتي العربية مثبّتة على الجهاز. الوضع الافتراضي «تلقائي»:
+/// يجرّب دون إنترنت أولاً، وإن لم تكن الحزمة مثبّتة ينتقل أونلاين
+/// عند وجود إنترنت — فلا يمنع غياب الحزمة التسميع أونلاين أبداً.
+/// بوابة تنزيل الحزمة الملزمة تظهر فقط في وضع «دون إنترنت فقط»،
+/// أو في الوضع التلقائي عندما لا توجد حزمة ولا إنترنت معاً.
+/// أندرويد لا يسمح لتطبيق خارجي بتنزيل الحزمة بنفسه، فالتطبيق
+/// يفتح صفحة التنزيل الرسمية في إعدادات النظام؛ التنزيل يحتاج
+/// إنترنت مرة واحدة فقط، وبعدها يعمل التسميع دون إنترنت تماماً.
+/// البديل دون صوت هو «نمط مسبار».
 class TasmeeScreen extends ConsumerStatefulWidget {
   const TasmeeScreen({
     super.key,
@@ -120,6 +124,32 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
   ArabicPackStatus _arabicPackStatus = ArabicPackStatus.unknown;
   bool _packStatusChecking = false;
 
+  /// وضع التعرف الصوتي الذي اختاره المستخدم (تلقائي افتراضياً،
+  /// محفوظ في SharedPreferences — انظر TasmeeSpeechSettings).
+  TasmeeSpeechMode _speechMode = TasmeeSpeechMode.auto;
+
+  /// هل يعمل الاستماع الحالي دون نت (true) أم أونلاين (false)؟
+  /// null قبل أول استماع في الجلسة.
+  bool? _listeningOnDevice;
+
+  /// آخر رسالة خطأ تعرف صوتي تُعرض للمستخدم داخل الجلسة، بدل
+  /// الصمت السابق (كان الخطأ يُكتب في debugPrint فقط).
+  String? _speechErrorMessage;
+
+  /// نص حي (جزئي) لما يسمعه الجهاز الآن — للعرض فقط، لا يُحاذى
+  /// مع النص (المحاذاة على النتيجة النهائية فقط).
+  String _liveTranscript = '';
+
+  /// هل أُوقف تسجيل الجلسة لإصلاح تعارض الميكروفون؟ مرة واحدة
+  /// لكل جلسة: التسجيل والتعرف يتشاركان الميكروفون، وعلى أجهزة
+  /// كثيرة يحجز التسجيل الميكروفون فيمنع التعرف أوفلاين وأونلاين
+  /// معاً.
+  bool _recorderStoppedForSpeech = false;
+
+  /// هل جرّبنا الرجوع الأونلاين بعد فشل دون نت في الوضع التلقائي؟
+  /// مرة واحدة لكل جلسة.
+  bool _onlineFallbackTried = false;
+
   /// true عندما تعرض الشاشة بوابة تنزيل الحزمة بدل إعدادات التسميع
   /// (الحزمة غير مثبّتة والمستخدم ضغط «ابدأ التسميع»).
   bool _showPackGate = false;
@@ -146,10 +176,23 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
     _toAyah = widget.toAyah ?? 7;
     // افحص حالة الحزمة العربية فور فتح الشاشة، لتظهر بطاقة
     // «تنزيل الحزمة العربية» بحالتها الصحيحة قبل أن يضغط المستخدم
-    // «ابدأ التسميع».
+    // «ابدأ التسميع»، واقرأ وضع التعرف المحفوظ.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _refreshPackStatus();
+      _loadSpeechMode();
     });
+  }
+
+  /// يقرأ وضع التعرف الصوتي المحفوظ (تلقائي إن لم يُحفظ شيء).
+  Future<void> _loadSpeechMode() async {
+    final mode = await TasmeeSpeechSettings.loadMode();
+    if (mounted) setState(() => _speechMode = mode);
+  }
+
+  /// يحفظ وضع التعرف الذي اختاره المستخدم من إعدادات التسميع.
+  Future<void> _changeSpeechMode(TasmeeSpeechMode mode) async {
+    await TasmeeSpeechSettings.saveMode(mode);
+    if (mounted) setState(() => _speechMode = mode);
   }
 
   @override
@@ -174,18 +217,25 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
     return surah.ayahs.sublist(from - 1, to);
   }
 
-  /// يبدأ جلسة تسميع. الإلزام بالحزمة العربية: إن لم تكن الحزمة
-  /// مثبّتة لا يبدأ التسجيل الصوتي أبداً، بل تُعرض شاشة التنزيل
-  /// أولاً ([_showPackGate])، والبديل الوحيد هو نمط مسبار
+  /// يبدأ جلسة تسميع. الحزمة العربية ليست شرطاً لبدء الجلسة إلا
+  /// في وضع «دون إنترنت فقط» (أو بلا حزمة ولا إنترنت معاً في
+  /// الوضع التلقائي) — انظر [_ensureVoiceReady]. في الوضع
+  /// التلقائي والأونلاين يبدأ التسميع الصوتي دون الحزمة، أونلاين
+  /// عند وجود إنترنت. البديل دون صوت هو نمط مسبار
   /// ([forceMisbar] = true) الذي يعمل باللمس دون صوت.
   Future<void> _startSession(
     QuranData data, {
     bool forceMisbar = false,
   }) async {
     if (!forceMisbar) {
-      final hasArabic = await _checkOnDeviceArabic();
-      if (!hasArabic && mounted) {
-        setState(() => _showPackGate = true);
+      final ready = await _ensureVoiceReady();
+      if (!ready) {
+        // البوابة معروضة: لا نبدأ شيئاً حتى يختار المستخدم.
+        if (_showPackGate) return;
+        // فشل التهيئة أو لا إنترنت في وضع أونلاين فقط: ابدأ
+        // الجلسة بنمط مسبار بدل التوقف صامتاً (السبب عُرض
+        // للمستخدم داخل _ensureVoiceReady).
+        if (mounted) return _startSession(data, forceMisbar: true);
         return;
       }
     }
@@ -212,12 +262,37 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
       _selectedMisbarOptionIndex = null;
       _lastChunk = '';
       _speechErrorCount = 0;
+      _speechErrorMessage = null;
+      _liveTranscript = '';
+      _listeningOnDevice = null;
+      _recorderStoppedForSpeech = false;
+      _onlineFallbackTried = false;
       _sessionAudioPath = null;
       _audioRecordingActive = false;
     });
-    // يبدأ التسجيل الصوتي قبل التعرف الصوتي (الميكروفون مشترك،
-    // والبدء بالتسجيل أولاً يرفع احتمال عملهما معاً). إن فشل
-    // التسجيل يستمر التسميع دون تسجيل، وتُسجَّل الأخطاء بنصها فقط.
+    if (forceMisbar) {
+      // بديل الحزمة الوحيد: نمط مسبار باللمس، دون أي تسجيل صوتي.
+      // الميكروفون حر هنا، فيعمل تسجيل الجلسة دون تعارض.
+      if (mounted) {
+        setState(() => _useMisbarFallback = true);
+        _loadNextMisbarQuestion();
+      }
+      await _startSessionRecorderIfPossible();
+      return;
+    }
+    await _startVoice();
+    // تسجيل الجلسة الصوتي يبدأ بعد نجاح الاستماع — لا قبله أبداً:
+    // بدؤه أولاً كان يحجز الميكروفون فيمنع التعرف الصوتي على
+    // أجهزة كثيرة، فيظهر التسميع معطلاً أوفلاين وأونلاين معاً.
+    // وإن أوقف خطأُ تعرفٍ التسجيلَ يُعاد الاستماع دونه (انظر
+    // _onSpeechError).
+    await _startSessionRecorderIfPossible();
+  }
+
+  /// يبدأ تسجيل الجلسة الصوتي (m4a محلي) إن أمكن، دون إيقاف
+  /// التسميع عند فشله. يعيد مسار الملف أو null.
+  Future<void> _startSessionRecorderIfPossible() async {
+    if (!mounted || _finished) return;
     final audioPath = await HifzAudioRecorder.instance
         .startSession(surahNumber: _selectedSurah);
     if (mounted) {
@@ -226,15 +301,68 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
         _audioRecordingActive = audioPath != null;
       });
     }
-    if (forceMisbar) {
-      // بديل الحزمة الوحيد: نمط مسبار باللمس، دون أي تسجيل صوتي.
-      if (mounted) {
-        setState(() => _useMisbarFallback = true);
-        _loadNextMisbarQuestion();
+  }
+
+  /// يجهّز التعرف الصوتي قبل بدء جلسة صوتية. يعيد true إن كان
+  /// بالإمكان بدء الاستماع (دون نت أو أونلاين حسب الوضع)، وfalse
+  /// بعد عرض السبب للمستخدم: بوابة الحزمة في وضع «دون إنترنت
+  /// فقط» أو بلا حزمة ولا إنترنت، أو رسالة فشل التهيئة، أو رسالة
+  /// انعدام الإنترنت في وضع «أونلاين فقط».
+  Future<bool> _ensureVoiceReady() async {
+    // 1) التهيئة أولاً (مع إعادة محاولة واحدة) — لا جلسة صوتية
+    // قبل نجاحها، ولا صمت عند فشلها.
+    if (!_isSpeechAvailable) {
+      final ok = await _initSpeechRecognizer();
+      if (!ok) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(_speechErrorMessage ??
+                  'تعذّرت تهيئة التعرف الصوتي على هذا الجهاز — سيبدأ التسميع بنمط مسبار.'),
+              backgroundColor: const Color(0xFFD32F2F),
+              behavior: SnackBarBehavior.floating,
+              duration: const Duration(seconds: 5),
+            ),
+          );
+        }
+        return false;
       }
-      return;
     }
-    await _startVoice();
+    // 2) فحص الحزمة العربية (للعرض ولاتخاذ القرار، لا للمنع).
+    final hasArabic = await _checkOnDeviceArabic();
+    // 3) وضع «دون إنترنت فقط»: الحزمة شرط — البوابة الملزمة هنا فقط.
+    if (_speechMode == TasmeeSpeechMode.offlineOnly && !hasArabic) {
+      if (mounted) setState(() => _showPackGate = true);
+      return false;
+    }
+    // 4) الوضع التلقائي بلا حزمة ولا إنترنت: البوابة أيضاً، لأن
+    // الصوت لن يعمل بأي وضع.
+    if (_speechMode == TasmeeSpeechMode.auto && !hasArabic) {
+      final online = await TasmeeSpeechSettings.hasInternet();
+      if (!online) {
+        if (mounted) setState(() => _showPackGate = true);
+        return false;
+      }
+    }
+    // 5) وضع «أونلاين فقط» بلا إنترنت: رسالة واضحة، لا بوابة حزمة.
+    if (_speechMode == TasmeeSpeechMode.onlineOnly) {
+      final online = await TasmeeSpeechSettings.hasInternet();
+      if (!online) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                  'وضع التسميع «أونلاين فقط» يحتاج إنترنت — تحقق من الاتصال أو بدّل الوضع إلى «تلقائي».'),
+              backgroundColor: Color(0xFFD32F2F),
+              behavior: SnackBarBehavior.floating,
+              duration: Duration(seconds: 5),
+            ),
+          );
+        }
+        return false;
+      }
+    }
+    return true;
   }
 
   Future<void> _stopSession() async {
@@ -276,18 +404,55 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
 
   // ---------- التعرف الصوتي المستمر ----------
 
-  Future<void> _initSpeechRecognizer() async {
-    if (_speechInitializing || _isSpeechAvailable) return;
+  /// يهيّئ التعرف الصوتي قبل أي استماع، مع إعادة محاولة واحدة.
+  /// يعيد true عند النجاح، وfalse مع رسالة عربية واضحة في
+  /// [_speechErrorMessage] عند الفشل — بدل الصمت السابق (كان
+  /// الفشل يُكتب في debugPrint فقط فيتحول التسميع إلى مسبار دون
+  /// أن يعرف المستخدم لماذا).
+  Future<bool> _initSpeechRecognizer() async {
+    if (_isSpeechAvailable) return true;
+    if (_speechInitializing) {
+      // انتظر التهيئة الجارية بدل تهيئة ثانية متزامنة.
+      var waited = 0;
+      while (_speechInitializing && waited < 30) {
+        await Future.delayed(const Duration(milliseconds: 100));
+        waited++;
+      }
+      return _isSpeechAvailable;
+    }
     _speechInitializing = true;
     try {
-      final available = await _speech.initialize(
-        onStatus: _onSpeechStatus,
-        onError: _onSpeechError,
-        debugLogging: false,
-      );
-      if (mounted) setState(() => _isSpeechAvailable = available);
-    } catch (e) {
-      debugPrint('Tasmee speech init error: $e');
+      for (var attempt = 0; attempt < 2; attempt++) {
+        try {
+          final available = await _speech.initialize(
+            onStatus: _onSpeechStatus,
+            onError: _onSpeechError,
+            debugLogging: false,
+          );
+          if (available) {
+            if (mounted) {
+              setState(() {
+                _isSpeechAvailable = true;
+                          _speechErrorMessage = null;
+              });
+            }
+            return true;
+          }
+        } catch (e) {
+          debugPrint('Tasmee speech init error (attempt $attempt): $e');
+        }
+        if (attempt == 0) {
+          await Future.delayed(const Duration(milliseconds: 500));
+        }
+      }
+      if (mounted) {
+        setState(() {
+          _isSpeechAvailable = false;
+          _speechErrorMessage =
+              'تعذّرت تهيئة التعرف الصوتي على هذا الجهاز — تأكد من وجود خدمة التعرف الصوتي (Google) ومنح إذن الميكروفون، ثم أعد المحاولة.';
+        });
+      }
+      return false;
     } finally {
       _speechInitializing = false;
     }
@@ -306,8 +471,53 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
   }
 
   void _onSpeechError(dynamic error) {
-    debugPrint('Tasmee speech error: $error');
     if (!mounted) return;
+    final code = TasmeeSpeechSettings.errorCode(error);
+    final message = TasmeeSpeechSettings.describeError(error);
+    // أخطاء الصمت المؤقتة (لم يُسمع شيء): أعد الاستماع فقط،
+    // ولا تُحتسب نحو التحويل إلى مسبار ولا تُزعج المستخدم.
+    if (TasmeeSpeechSettings.isIgnorableError(code)) {
+      if (_continuousVoiceActive && _sessionActive && !_finished) {
+        _scheduleSpeechRestart();
+      }
+      return;
+    }
+    // تعارض الميكروفون مع تسجيل الجلسة: أوقف التسجيل وأعد
+    // الاستماع مرة واحدة دونه (مرة واحدة لكل جلسة).
+    if (_audioRecordingActive && !_recorderStoppedForSpeech) {
+      _recorderStoppedForSpeech = true;
+      unawaited(HifzAudioRecorder.instance.stopSession().then((_) {
+        if (mounted) {
+          setState(() => _audioRecordingActive = false);
+        }
+      }));
+      _speechErrorCount = 0;
+      if (mounted) {
+        setState(() {
+          _speechErrorMessage =
+              'تعارض الميكروفون مع تسجيل الجلسة — أُوقف التسجيل وسيُعاد التسميع الصوتي.';
+        });
+      }
+      _scheduleSpeechRestart();
+      return;
+    }
+    // الوضع التلقائي: فشل دون نت → جرّب الأونلاين مرة واحدة.
+    if (_speechMode == TasmeeSpeechMode.auto &&
+        _listeningOnDevice == true &&
+        !_onlineFallbackTried &&
+        TasmeeSpeechSettings.isOfflineFailure(code)) {
+      _onlineFallbackTried = true;
+      if (mounted) {
+        setState(() {
+          _speechErrorMessage =
+              'التعرف دون إنترنت غير متاح على هذا الجهاز — سأحاول أونلاين.';
+        });
+      }
+      _scheduleSpeechRestart();
+      return;
+    }
+    // أخطاء حقيقية أخرى: اعرض السبب الحقيقي، وعدّها نحو مسبار.
+    if (mounted) setState(() => _speechErrorMessage = message);
     if (_continuousVoiceActive && _sessionActive && !_finished) {
       _speechErrorCount++;
       if (_speechErrorCount >= 3) {
@@ -323,12 +533,11 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
         });
         _loadNextMisbarQuestion();
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-                'تعذّر التعرف الصوتي بعد عدة محاولات — تم التحويل تلقائياً إلى «نمط مسبار» أوفلاين.'),
-            backgroundColor: Color(0xFF156575),
+          SnackBar(
+            content: Text('$message تم التحويل تلقائياً إلى «نمط مسبار» أوفلاين.'),
+            backgroundColor: const Color(0xFF156575),
             behavior: SnackBarBehavior.floating,
-            duration: Duration(seconds: 4),
+            duration: const Duration(seconds: 5),
           ),
         );
         return;
@@ -353,13 +562,13 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
     });
   }
 
-  /// يفحص قبل بدء التسميع إن كانت العربية متوفرة في التعرف الصوتي
-  /// على الجهاز (on-device). غيابها يعني أن حزمة اللغة العربية
-  /// دون نت غير مثبّتة على الجهاز.
+  /// يفحص إن كانت العربية متوفرة في التعرف الصوتي على الجهاز
+  /// (on-device). غيابها يعني أن حزمة اللغة العربية دون نت غير
+  /// مثبّتة على الجهاز — لكنها ليست شرطاً للاستماع في الوضع
+  /// التلقائي أو الأونلاين، بل تُستخدم لاختيار الوضع فقط.
   ///
   /// قيد: مكتبة speech_to_text لا تكشف مباشرة عن وجود حزمة اللغة
-  /// دون نت؛ وجود لغة عربية في locales() أفضل إشارة متاحة، وطلب
-  /// onDevice: true عند الاستماع هو الضمان الثاني.
+  /// دون نت؛ وجود لغة عربية في locales() أفضل إشارة متاحة.
   Future<bool> _checkOnDeviceArabic() async {
     if (!_isSpeechAvailable) {
       await _initSpeechRecognizer();
@@ -436,7 +645,9 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
 
   Future<void> _startVoice() async {
     final micStatus = await Permission.microphone.request();
-    if (micStatus.isDenied || micStatus.isPermanentlyDenied) {
+    if (micStatus.isDenied ||
+        micStatus.isPermanentlyDenied ||
+        micStatus.isRestricted) {
       if (!mounted) return;
       setState(() => _useMisbarFallback = true);
       _loadNextMisbarQuestion();
@@ -456,16 +667,11 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
       return;
     }
 
-    // فحص توفر العربية على الجهاز قبل بدء الاستماع. الوصول إلى هنا
-    // دون حزمة يعني أن حالتها تغيّرت بعد بوابة التنزيل، فشبكة
-    // الأمان هنا هي التحويل المباشر إلى نمط مسبار دون حوار.
-    final hasArabic = await _checkOnDeviceArabic();
-    if (!hasArabic && mounted) {
-      setState(() => _useMisbarFallback = true);
-      _loadNextMisbarQuestion();
-      return;
-    }
-
+    // (أُزيل فحص الحزمة الملزم من هنا: الوضع التلقائي والأونلاين
+    // يعملان دون الحزمة، والبوابة تظهر فقط عند بدء الجلسة وفي
+    // وضع «دون إنترنت فقط» أو بلا حزمة ولا إنترنت — انظر
+    // _ensureVoiceReady. الفحص السابق كان يحوّل إلى مسبار بصمت
+    // كلما غابت الحزمة، حتى مع وجود إنترنت.)
     _continuousVoiceActive = true;
     _speechErrorCount = 0;
     await _startListeningSession();
@@ -504,18 +710,52 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
     }
 
     try {
-      var localeToUse = 'ar_SA';
+      // اللغة: عربية فعلاً من المتاح على الجهاز (ar_SA أولاً، ثم
+      // أي عربية). إن لم توجد عربية أصلاً فلا نبدأ استماعاً سيفشل،
+      // بل نُخبر المستخدم ونحوّل إلى مسبار.
+      String? localeToUse;
       try {
         final locales = await _speech.locales();
-        final ar = locales.firstWhere(
-          (l) => l.localeId == 'ar_SA',
-          orElse: () => locales.firstWhere(
-            (l) => l.localeId.startsWith('ar'),
-            orElse: () => stt.LocaleName('ar_SA', 'العربية'),
-          ),
-        );
-        localeToUse = ar.localeId;
+        localeToUse = TasmeeSpeechSettings.pickArabicLocale(locales);
       } catch (_) {}
+      if (localeToUse == null) {
+        _continuousVoiceActive = false;
+        _isStartingListening = false;
+        if (mounted) {
+          setState(() {
+            _isSpeechListening = false;
+            _useMisbarFallback = true;
+            _speechErrorMessage =
+                'لا توجد لغة عربية في التعرف الصوتي على هذا الجهاز — أضف العربية من إعدادات النظام أو استخدم «نمط مسبار».';
+          });
+          _loadNextMisbarQuestion();
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                  'لا توجد لغة عربية في التعرف الصوتي على هذا الجهاز. تم التحويل إلى «نمط مسبار».'),
+              backgroundColor: Color(0xFF156575),
+              behavior: SnackBarBehavior.floating,
+              duration: Duration(seconds: 4),
+            ),
+          );
+        }
+        return;
+      }
+
+      // الوضع: تلقائي (دون نت إن كانت الحزمة مثبّتة، وإلا أونلاين)،
+      // أو كما اختار المستخدم صراحة. كان onDevice: true دائماً،
+      // فيفشل الاستماع أوفلاين وأونلاين معاً عند غياب الحزمة.
+      if (_onDeviceArabicAvailable == null) {
+        await _checkOnDeviceArabic();
+      }
+      final online = await TasmeeSpeechSettings.hasInternet();
+      var onDevice = TasmeeSpeechSettings.resolveOnDevice(
+        mode: _speechMode,
+        offlinePackAvailable: _onDeviceArabicAvailable ?? false,
+        onlineAvailable: online,
+      );
+      if (_onlineFallbackTried) onDevice = false;
+      _listeningOnDevice = onDevice;
 
       await _speech.listen(
         onResult: (result) {
@@ -548,7 +788,7 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
           cancelOnError: false,
           partialResults: true,
           autoPunctuation: false,
-          onDevice: true,
+          onDevice: onDevice,
         ),
       );
       if (mounted && !_isSpeechListening) {
@@ -556,13 +796,39 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
       }
     } catch (e) {
       debugPrint('Tasmee listen error: $e');
+      // الوضع التلقائي: فشل بدء الاستماع دون نت → جرّب الأونلاين
+      // مرة واحدة قبل التحويل إلى مسبار.
+      if (_speechMode == TasmeeSpeechMode.auto &&
+          _listeningOnDevice == true &&
+          !_onlineFallbackTried) {
+        _onlineFallbackTried = true;
+        if (mounted) {
+          setState(() {
+            _speechErrorMessage =
+                'تعذّر بدء التعرف دون إنترنت — سأحاول أونلاين.';
+          });
+        }
+        _scheduleSpeechRestart();
+        return;
+      }
       _continuousVoiceActive = false;
       if (mounted) {
         setState(() {
           _isSpeechListening = false;
           _useMisbarFallback = true;
+          _speechErrorMessage =
+              TasmeeSpeechSettings.describeError(e);
         });
         _loadNextMisbarQuestion();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+                '${TasmeeSpeechSettings.describeError(e)} تم التحويل إلى «نمط مسبار».'),
+            backgroundColor: const Color(0xFF156575),
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 5),
+          ),
+        );
       }
     } finally {
       _isStartingListening = false;
@@ -587,6 +853,7 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
       return;
     }
     _continuousVoiceActive = true;
+    _onlineFallbackTried = false;
     await _startListeningSession();
   }
 
@@ -597,7 +864,19 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
     double? confidence,
     bool isFinal = true,
   }) {
-    if (recognizedText.isEmpty || recognizedText == _lastChunk) return;
+    if (recognizedText.isEmpty) return;
+    // النتائج الجزئية للعرض الحي فقط، ولا تُحاذى أبداً: كل جزء
+    // متزايد (مثلاً «الحمد» ثم «الحمد لله») كان يُحاذى من جديد
+    // من المؤشر الحالي، فتُحسب كلمات صحيحة متخطاة أو مبدّلة وهي
+    // صحيحة، ويظهر التسميع معطلاً رغم سماع الجهاز للكلام.
+    // المحاذاة تتم على النتيجة النهائية فقط (بعد توقف الكلام).
+    if (!isFinal) {
+      if (mounted && _liveTranscript != recognizedText) {
+        setState(() => _liveTranscript = recognizedText);
+      }
+      return;
+    }
+    if (recognizedText == _lastChunk) return;
     _lastChunk = recognizedText;
     if (_currentIndex >= _tokens.length) return;
 
@@ -616,7 +895,10 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
     }
 
     final spoken = RecitationEngine.normalizeSpoken(recognizedText)
-        .where((w) => w.length >= 2)
+        // لا تُحذف الكلمات أحادية الحرف: كلمات قرآنية كاملة من حرف
+        // واحد موجودة (مثل «قٓ» في أول سورة ق)، وكان فلتر الطول
+        // (‎>= 2) يجعلها لا تُطابق أبداً فيتوقف التسميع عندها.
+        .where((w) => w.isNotEmpty)
         .toList();
     if (spoken.isEmpty) return;
 
@@ -680,6 +962,7 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
       _skippedCount += skipped;
       _substitutedCount += substituted;
       _hintedIndex = null;
+      _liveTranscript = '';
       _uncertainBanner = firstUncertainPosition != null
           ? 'الكلمة غير مؤكدة (ثقة التعرف منخفضة) — أعد قراءتها بصوت أوضح.'
           : null;
@@ -986,7 +1269,7 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
                     const SizedBox(width: 12),
                     Expanded(
                       child: Text(
-                        'الحزمة العربية غير مثبّتة — لن يعمل التسميع الصوتي دون إنترنت حتى تنزّلها.',
+                        'الحزمة العربية غير مثبّتة — التسميع دون إنترنت لن يعمل حتى تنزّلها، لكن الوضع التلقائي سيعمل أونلاين عند وجود إنترنت.',
                         style: TextStyle(
                           fontSize: 14,
                           height: 1.6,
@@ -1021,9 +1304,13 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
   }
 
   /// شاشة التنزيل الإلزامية: تظهر بدل إعدادات التسميع عندما يضغط
-  /// المستخدم «ابدأ التسميع» والحزمة العربية غير مثبّتة. لا يبدأ
-  /// أي تسجيل صوتي من هنا؛ الخيارات: تنزيل الحزمة، أو إعادة
-  /// الفحص بعد التنزيل، أو المتابعة بنمط مسبار فقط.
+  /// المستخدم «ابدأ التسميع» والحزمة العربية غير مثبّتة في وضع
+  /// «دون إنترنت فقط»، أو في الوضع التلقائي عندما لا توجد حزمة
+  /// ولا إنترنت معاً. في الوضع التلقائي مع إنترنت أو في وضع
+  /// «أونلاين فقط» لا تظهر هذه الشاشة أبداً — يعمل التسميع
+  /// أونلاين دون الحزمة. لا يبدأ أي تسجيل صوتي من هنا؛ الخيارات:
+  /// تنزيل الحزمة، أو إعادة الفحص بعد التنزيل، أو المتابعة بنمط
+  /// مسبار فقط.
   Widget _buildArabicPackGate(QuranData data) {
     final scheme = Theme.of(context).colorScheme;
     final steps = ArabicSpeechPackService.downloadSteps;
@@ -1344,6 +1631,45 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
           // غير مثبّتة / جارٍ الفحص، مع زر تنزيلها من هنا.
           _buildPackStatusCard(),
           const SizedBox(height: 16),
+          // وضع التعرف الصوتي (محفوظ): تلقائي افتراضياً — دون نت
+          // إن أمكن، وإلا أونلاين. البوابة الملزمة للحزمة تظهر فقط
+          // في وضع «دون إنترنت فقط» أو بلا حزمة ولا إنترنت.
+          const Text('وضع التعرف الصوتي:',
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+          const SizedBox(height: 8),
+          SegmentedButton<TasmeeSpeechMode>(
+            segments: const [
+              ButtonSegment(
+                value: TasmeeSpeechMode.auto,
+                label: Text('تلقائي'),
+                icon: Icon(Icons.auto_awesome_rounded),
+              ),
+              ButtonSegment(
+                value: TasmeeSpeechMode.offlineOnly,
+                label: Text('دون إنترنت'),
+                icon: Icon(Icons.devices_rounded),
+              ),
+              ButtonSegment(
+                value: TasmeeSpeechMode.onlineOnly,
+                label: Text('أونلاين'),
+                icon: Icon(Icons.wifi_rounded),
+              ),
+            ],
+            selected: {_speechMode},
+            onSelectionChanged: (selected) {
+              _changeSpeechMode(selected.first);
+            },
+          ),
+          const SizedBox(height: 8),
+          Text(
+            _speechMode.hint,
+            style: TextStyle(
+                fontSize: 12,
+                color: AndalusianPalette.textSecondary(isDark),
+                height: 1.6),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 16),
           ElevatedButton.icon(
             icon: const Icon(Icons.mic_rounded),
             label: const Text(
@@ -1366,7 +1692,7 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
           ),
           const SizedBox(height: 16),
           Text(
-            'ملاحظات النطق والتجويد في التسميع آلية وقد تخطئ، ولا تغني عن القراءة على معلّم متقن. التسميع الصوتي يعمل دون إنترنت بشرط تثبيت الحزمة العربية (التنزيل يحتاج إنترنت مرة واحدة فقط)، وصوتك يُعالج على جهازك.',
+            'ملاحظات النطق والتجويد في التسميع آلية وقد تخطئ، ولا تغني عن القراءة على معلّم متقن. في الوضع التلقائي يعمل التسميع دون إنترنت إن كانت الحزمة العربية مثبّتة، وإلا أونلاين عند وجود إنترنت. صوتك يُعالج على جهازك في وضع دون إنترنت، وعبر خدمة التعرف الصوتي عند الأونلاين.',
             style: TextStyle(
                 fontSize: 12,
                 color: AndalusianPalette.textSecondary(isDark),
@@ -1560,7 +1886,7 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
                 Text(
                   _onDeviceArabicAvailable!
                       ? 'التعرف الصوتي على الجهاز (أوفلاين) — دقته تعتمد على جهازك وحزمة العربية.'
-                      : 'العربية دون نت غير مثبّتة على هذا الجهاز — قد تكون دقة التسميع منخفضة.',
+                      : 'الحزمة العربية دون نت غير مثبّتة — في الوضع التلقائي يعمل التسميع أونلاين عند وجود إنترنت.',
                   style: TextStyle(fontSize: 11, color: AndalusianPalette.textSecondary(isDark)),
                 ),
               ],
@@ -1589,6 +1915,51 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
             ],
           ),
         ),
+        // وضع الاستماع الحالي ورسالة الخطأ الحقيقية (بدل الصمت):
+        // تظهر للمستخدم بأي وضع يعمل التسميع الآن، ولماذا فشل إن فشل.
+        if (_listeningOnDevice != null || _speechErrorMessage != null)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (_listeningOnDevice != null)
+                  Text(
+                    _listeningOnDevice!
+                        ? 'وضع التسميع: دون إنترنت'
+                        : 'وضع التسميع: أونلاين',
+                    style: TextStyle(
+                        fontSize: 11,
+                        color: AndalusianPalette.textSecondary(isDark)),
+                  ),
+                if (_speechErrorMessage != null) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    _speechErrorMessage!,
+                    style: const TextStyle(
+                        fontSize: 11,
+                        color: Color(0xFFD32F2F),
+                        fontWeight: FontWeight.bold),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        // النص الحي الذي يسمعه الجهاز الآن (نتيجة جزئية للعرض
+        // فقط) — حتى يرى المستخدم أن الميكروفون يعمل قبل أن
+        // تتقدم الكلمات عند النتيجة النهائية.
+        if (_liveTranscript.isNotEmpty && _continuousVoiceActive)
+          Padding(
+            padding:
+                const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+            child: Text(
+              'تسمع الآن: "$_liveTranscript"',
+              style: TextStyle(
+                  fontSize: 12,
+                  color: AndalusianPalette.textSecondary(isDark),
+                  fontFamily: 'Amiri'),
+            ),
+          ),
         Expanded(
           child: SingleChildScrollView(
             padding: const EdgeInsets.all(16),

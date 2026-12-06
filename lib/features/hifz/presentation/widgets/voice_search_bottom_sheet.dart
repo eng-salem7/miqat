@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 
 import 'package:miqat/features/quran/domain/quran_models.dart';
 import 'package:miqat/features/quran/domain/quran_text.dart';
 import 'package:miqat/features/hifz/data/arabic_normalizer.dart';
+import 'package:miqat/features/hifz/data/tasmee_speech_settings.dart';
 import 'package:miqat/features/hifz/data/voice_ayah_search_service.dart';
 
 /// Module 4: البحث عن الآية بالصوت (Voice Ayah Search)
@@ -36,9 +38,11 @@ class _VoiceSearchBottomSheetState extends State<VoiceSearchBottomSheet>
 
   bool _isInitialized = false;
   bool _isListening = false;
-  // التعرف الصوتي على الجهاز (أوفلاين): مثل شاشة التسميع تماماً.
-  // يُطلب onDevice: true عند الاستماع، مع اللغة ar_SA.
-  // إن لم يدعم الجهاز التعرف دون نت، يبقى البحث اليدوي بديلاً أوفلاين.
+  // التعرف الصوتي: الوضع التلقائي مثل التسميع — دون نت إن كانت
+  // الحزمة العربية مثبّتة، وإلا أونلاين عند وجود إنترنت. كان
+  // onDevice: true دائماً فيفشل البحث أونلاين وأوفلاين معاً عند
+  // غياب الحزمة.
+  bool? _listeningOnDevice;
   String _localeId = 'ar_SA';
   String _wordsSpoken = '';
   String? _errorMessage;
@@ -73,40 +77,69 @@ class _VoiceSearchBottomSheetState extends State<VoiceSearchBottomSheet>
   }
 
   Future<void> _initAndStartListening() async {
+    // إذن الميكروفون أولاً: speech_to_text لا يطلبه بنفسه، فكان
+    // البحث الصوتي يفشل على الأجهزة الجديدة دون رسالة واضحة.
+    final micStatus = await Permission.microphone.request();
+    if (micStatus.isDenied ||
+        micStatus.isPermanentlyDenied ||
+        micStatus.isRestricted) {
+      if (mounted) {
+        setState(() {
+          _errorMessage =
+              'إذن الميكروفون مرفوض — امنحه من إعدادات التطبيق ليعمل البحث الصوتي، أو اكتب نص الآية يدوياً أدناه.';
+        });
+      }
+      return;
+    }
     try {
-      final available = await _speech.initialize(
-        onStatus: (status) {
-          if (mounted) {
-            setState(() {
-              _isListening = (status == 'listening');
-            });
-          }
-        },
-        onError: (errorNotification) {
-          if (mounted) {
-            setState(() {
-              _errorMessage = 'ملاحظة: التعرف الصوتي غير متاح حالياً (${errorNotification.errorMsg}). يمكنك كتابة الآية يدوياً.';
-              _isListening = false;
-            });
-          }
-        },
-      );
+      // التهيئة مع إعادة محاولة واحدة قبل الحكم بعدم التوفر.
+      var available = false;
+      for (var attempt = 0; attempt < 2 && !available; attempt++) {
+        try {
+          available = await _speech.initialize(
+            onStatus: (status) {
+              if (mounted) {
+                setState(() {
+                  _isListening = (status == 'listening');
+                });
+              }
+            },
+            onError: (errorNotification) {
+              if (mounted) {
+                setState(() {
+                  _errorMessage =
+                      '${TasmeeSpeechSettings.describeError(errorNotification)} يمكنك كتابة الآية يدوياً.';
+                  _isListening = false;
+                });
+              }
+            },
+          );
+        } catch (_) {
+          available = false;
+        }
+        if (!available && attempt == 0) {
+          await Future.delayed(const Duration(milliseconds: 500));
+        }
+      }
 
       if (mounted) {
         // اختر لغة عربية متوفرة على الجهاز، ويفضّل ar_SA.
+        // إن لم توجد عربية أصلاً فلا نبدأ استماعاً سيفشل.
+        String? localeId;
         try {
           final locales = await _speech.locales();
-          final ar = locales.firstWhere(
-            (l) => l.localeId == 'ar_SA',
-            orElse: () => locales.firstWhere(
-              (l) => l.localeId.startsWith('ar'),
-              orElse: () => stt.LocaleName('ar_SA', 'العربية'),
-            ),
-          );
-          _localeId = ar.localeId;
+          localeId = TasmeeSpeechSettings.pickArabicLocale(locales);
         } catch (_) {
-          _localeId = 'ar_SA';
+          localeId = null;
         }
+        if (localeId == null) {
+          setState(() {
+            _errorMessage =
+                'لا توجد لغة عربية في التعرف الصوتي على هذا الجهاز — أضف العربية من إعدادات النظام، أو اكتب نص الآية يدوياً.';
+          });
+          return;
+        }
+        _localeId = localeId;
         setState(() {
           _isInitialized = available;
         });
@@ -138,6 +171,18 @@ class _VoiceSearchBottomSheetState extends State<VoiceSearchBottomSheet>
       _matchedHits = [];
     });
 
+    // الوضع التلقائي: دون نت إن كانت العربية متاحة على الجهاز،
+    // وإلا أونلاين عند وجود إنترنت.
+    var onDevice = true;
+    try {
+      final locales = await _speech.locales();
+      final hasArabic =
+          TasmeeSpeechSettings.pickArabicLocale(locales) != null;
+      final online = await TasmeeSpeechSettings.hasInternet();
+      onDevice = hasArabic ? true : (online ? false : true);
+    } catch (_) {}
+    _listeningOnDevice = onDevice;
+
     await _speech.listen(
       onResult: (result) {
         if (mounted) {
@@ -150,14 +195,13 @@ class _VoiceSearchBottomSheetState extends State<VoiceSearchBottomSheet>
       listenOptions: stt.SpeechListenOptions(
         listenMode: stt.ListenMode.confirmation,
         localeId: _localeId,
-        listenFor: const Duration(seconds: 30),
-        pauseFor: const Duration(seconds: 5),
+        listenFor: const Duration(seconds: 60),
+        pauseFor: const Duration(seconds: 8),
         partialResults: true,
         cancelOnError: false,
-        // طلب صريح: تعرف على الجهاز دون نت، مثل التسميع.
-        // إن لم يدعم الجهاز حزمة العربية دون نت، قد يفشل الاستماع
-        // ويبقى البحث اليدوي بالكتابة بديلاً أوفلاين.
-        onDevice: true,
+        // الوضع التلقائي: دون نت إن أمكن، وإلا أونلاين (كان
+        // onDevice: true دائماً فيفشل عند غياب الحزمة).
+        onDevice: onDevice,
       ),
     );
   }
@@ -285,7 +329,11 @@ class _VoiceSearchBottomSheetState extends State<VoiceSearchBottomSheet>
                   ),
                   const SizedBox(height: 10),
                   Text(
-                    _isListening ? 'جاري الاستماع على الجهاز (أوفلاين)... انطق جزءاً من الآية' : 'اضغط على الميكروفون لبدء النطق',
+                    _isListening
+                        ? (_listeningOnDevice == false
+                            ? 'جاري الاستماع أونلاين... انطق جزءاً من الآية'
+                            : 'جاري الاستماع على الجهاز (أوفلاين)... انطق جزءاً من الآية')
+                        : 'اضغط على الميكروفون لبدء النطق',
                     style: TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w600,

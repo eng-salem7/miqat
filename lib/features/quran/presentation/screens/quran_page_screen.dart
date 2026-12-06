@@ -20,6 +20,7 @@ import '../providers/quran_providers.dart';
 import 'quran_audio_manager_screen.dart';
 import '../../../../services/misbar_recitation_service.dart';
 import '../../../hifz/data/arabic_normalizer.dart';
+import '../../../hifz/data/tasmee_speech_settings.dart';
 import '../../../hifz/data/mistakes_store.dart';
 import '../../../hifz/domain/memorization_models.dart';
 
@@ -108,27 +109,61 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
   bool _isStartingListening = false;
   Timer? _speechRestartTimer;
   bool _continuousVoiceActive = false; // Remains true until user manually taps "إيقاف"
+  // عدّاد أخطاء التعرف المتتالية: عند 3 أخطاء يُوقف الصوت ويُحوَّل
+  // إلى مسبار — كان _onSpeechError يعيد التشغيل بلا حد عند كل خطأ.
+  int _speechErrorCount = 0;
+  // هل يعمل الاستماع الحالي دون نت؟ والرجوع الأونلاين (مرة واحدة)
+  // بعد فشل دون نت في الوضع التلقائي.
+  bool _listeningOnDevice = true;
+  bool _onlineFallbackTried = false;
   String _lastSpokenWords = '';
   String? _activeMistakeAlert;
   Timer? _mistakeAlertTimer;
   String _lastTriggeredMistakeSpoken = '';
 
-  Future<void> _initSpeechRecognizer() async {
-    if (_speechInitializing || _isSpeechAvailable) return;
+  /// يهيّئ التعرف الصوتي قبل أي استماع، مع إعادة محاولة واحدة.
+  /// يعيد true عند النجاح وfalse عند الفشل (كان الفشل صامتاً
+  /// debugPrint فقط).
+  Future<bool> _initSpeechRecognizer() async {
+    if (_isSpeechAvailable) return true;
+    if (_speechInitializing) {
+      var waited = 0;
+      while (_speechInitializing && waited < 30) {
+        await Future.delayed(const Duration(milliseconds: 100));
+        waited++;
+      }
+      return _isSpeechAvailable;
+    }
     _speechInitializing = true;
     try {
-      final available = await _speech.initialize(
-        onStatus: _onSpeechStatus,
-        onError: _onSpeechError,
-        debugLogging: false,
-      );
+      for (var attempt = 0; attempt < 2; attempt++) {
+        try {
+          final available = await _speech.initialize(
+            onStatus: _onSpeechStatus,
+            onError: _onSpeechError,
+            debugLogging: false,
+          );
+          if (available) {
+            if (mounted) {
+              setState(() {
+                _isSpeechAvailable = true;
+              });
+            }
+            return true;
+          }
+        } catch (e) {
+          debugPrint('Speech init error (attempt $attempt): $e');
+        }
+        if (attempt == 0) {
+          await Future.delayed(const Duration(milliseconds: 500));
+        }
+      }
       if (mounted) {
         setState(() {
-          _isSpeechAvailable = available;
+          _isSpeechAvailable = false;
         });
       }
-    } catch (e) {
-      debugPrint('Speech init error: $e');
+      return false;
     } finally {
       _speechInitializing = false;
     }
@@ -153,9 +188,54 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
   }
 
   void _onSpeechError(dynamic error) {
-    debugPrint('Speech error received: $error');
     if (!mounted) return;
-
+    final code = TasmeeSpeechSettings.errorCode(error);
+    // أخطاء الصمت المؤقتة: أعد الاستماع فقط، ولا تُحتسب.
+    if (TasmeeSpeechSettings.isIgnorableError(code)) {
+      if (_continuousVoiceActive && _isRecitationMode) {
+        _scheduleSpeechRestart();
+      }
+      return;
+    }
+    // فشل دون نت → جرّب الأونلاين مرة واحدة (الوضع التلقائي).
+    if (_listeningOnDevice &&
+        !_onlineFallbackTried &&
+        TasmeeSpeechSettings.isOfflineFailure(code)) {
+      _onlineFallbackTried = true;
+      _scheduleSpeechRestart();
+      return;
+    }
+    _speechErrorCount++;
+    if (_speechErrorCount >= 3) {
+      // ثلاث أخطاء متتالية: أوقف الصوت وحوّل إلى مسبار بدل
+      // إعادة التشغيل بلا حد (كانت الحلقة تدور إلى ما لا نهاية).
+      _continuousVoiceActive = false;
+      _speechRestartTimer?.cancel();
+      unawaited(_speech.stop());
+      _speechErrorCount = 0;
+      if (mounted) {
+        final qData = ref.read(quranDataProvider).valueOrNull;
+        setState(() {
+          _isSpeechListening = false;
+          _isMisbarActive = true;
+        });
+        if (qData != null) {
+          final pageAyahs =
+              qData.pages[_currentPage] ?? const <Ayah>[];
+          _loadNextMisbarQuestion(pageAyahs, qData);
+        }
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+                '${TasmeeSpeechSettings.describeError(error)} تم التحويل إلى «نمط مسبار».'),
+            backgroundColor: const Color(0xFF156575),
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 5),
+          ),
+        );
+      }
+      return;
+    }
     if (_continuousVoiceActive && _isRecitationMode) {
       _scheduleSpeechRestart();
     } else {
@@ -223,6 +303,8 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
     }
 
     _continuousVoiceActive = true;
+    _onlineFallbackTried = false;
+    _speechErrorCount = 0;
     await _startListeningSession(pageAyahs);
   }
 
@@ -308,7 +390,7 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
           }
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
-              content: Text('خدمة التعرف الصوتي غير متوفرة بدون نت على جهازك. تم التحويل تلقائياً إلى «نمط مسبار» والتسميع التفاعلي أوفلاين 100%.'),
+              content: Text('تعذّرت تهيئة التعرف الصوتي على هذا الجهاز. تم التحويل إلى «نمط مسبار».'),
               backgroundColor: Color(0xFF156575),
               behavior: SnackBarBehavior.floating,
               duration: Duration(seconds: 4),
@@ -320,22 +402,57 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
     }
 
     try {
-      String localeToUse = 'ar_SA';
+      // اللغة: عربية فعلاً من المتاح على الجهاز؛ إن لم توجد عربية
+      // أصلاً فلا نبدأ استماعاً سيفشل.
+      String? localeToUse;
       try {
         final locales = await _speech.locales();
-        final ar = locales.firstWhere(
-          (l) => l.localeId == 'ar_SA',
-          orElse: () => locales.firstWhere(
-            (l) => l.localeId.startsWith('ar'),
-            orElse: () => stt.LocaleName('ar_SA', 'العربية'),
-          ),
-        );
-        localeToUse = ar.localeId;
+        localeToUse = TasmeeSpeechSettings.pickArabicLocale(locales);
       } catch (_) {}
+      if (localeToUse == null) {
+        _continuousVoiceActive = false;
+        _isStartingListening = false;
+        if (mounted) {
+          final qData = ref.read(quranDataProvider).valueOrNull;
+          setState(() {
+            _isSpeechListening = false;
+            _isMisbarActive = true;
+          });
+          if (qData != null) {
+            _loadNextMisbarQuestion(pageAyahs, qData);
+          }
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('لا توجد لغة عربية في التعرف الصوتي على هذا الجهاز. تم التحويل إلى «نمط مسبار».'),
+              backgroundColor: Color(0xFF156575),
+              behavior: SnackBarBehavior.floating,
+              duration: Duration(seconds: 4),
+            ),
+          );
+        }
+        return;
+      }
+
+      // الوضع التلقائي: دون نت إن كانت العربية متاحة، وإلا
+      // أونلاين عند وجود إنترنت (كان onDevice: true دائماً).
+      var onDevice = true;
+      try {
+        final locales = await _speech.locales();
+        final hasArabic =
+            TasmeeSpeechSettings.pickArabicLocale(locales) != null;
+        final online = await TasmeeSpeechSettings.hasInternet();
+        onDevice = hasArabic ? true : (online ? false : true);
+      } catch (_) {}
+      if (_onlineFallbackTried) onDevice = false;
+      _listeningOnDevice = onDevice;
 
       await _speech.listen(
         onResult: (result) {
           if (!mounted || !_continuousVoiceActive) return;
+          // نتيجة ناجحة: صفّر عدّاد الأخطاء المتتالية.
+          if (result.recognizedWords.isNotEmpty) {
+            _speechErrorCount = 0;
+          }
           _lastSpokenWords = result.recognizedWords;
           _processSpeechRecitation(result.recognizedWords, pageAyahs);
         },
@@ -347,7 +464,7 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
           cancelOnError: false,
           partialResults: true,
           autoPunctuation: false, // Turn off punctuation latency
-          onDevice: true, // Speech Guard: Request 100% on-device offline recognition
+          onDevice: onDevice, // تلقائي: دون نت إن أمكن، وإلا أونلاين
         ),
       );
       if (mounted && !_isSpeechListening) {
@@ -355,6 +472,12 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
       }
     } catch (e) {
       debugPrint('Speech listen call error: $e');
+      // فشل بدء الاستماع دون نت → جرّب الأونلاين مرة واحدة.
+      if (_listeningOnDevice && !_onlineFallbackTried) {
+        _onlineFallbackTried = true;
+        _scheduleSpeechRestart();
+        return;
+      }
       _continuousVoiceActive = false;
       if (mounted) {
         final qData = ref.read(quranDataProvider).valueOrNull;
@@ -366,11 +489,12 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
           _loadNextMisbarQuestion(pageAyahs, qData);
         }
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('التعرف الصوتي غير متاح بدون إنترنت حالياً. تم التحويل تلقائياً إلى «نمط مسبار» واللمس التفاعلي.'),
-            backgroundColor: Color(0xFF156575),
+          SnackBar(
+            content: Text(
+                '${TasmeeSpeechSettings.describeError(e)} تم التحويل إلى «نمط مسبار» واللمس التفاعلي.'),
+            backgroundColor: const Color(0xFF156575),
             behavior: SnackBarBehavior.floating,
-            duration: Duration(seconds: 4),
+            duration: const Duration(seconds: 5),
           ),
         );
       }
