@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../../app/theme/app_theme.dart';
 import '../../data/names_of_allah_service.dart';
 import '../../domain/names_of_allah_model.dart';
 
@@ -156,6 +157,7 @@ class _NamesOfAllahScreenState extends State<NamesOfAllahScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final filtered = _names.where((n) {
       if (_searchQuery.isEmpty) return true;
       return n.name.contains(_searchQuery) ||
@@ -179,9 +181,9 @@ class _NamesOfAllahScreenState extends State<NamesOfAllahScreen> {
                   child: TextField(
                     decoration: InputDecoration(
                       hintText: 'ابحث عن اسم من أسماء الله الحسنى...',
-                      prefixIcon: const Icon(Icons.search, color: Color(0xFF0B3D2E)),
+                      prefixIcon: Icon(Icons.search, color: AndalusianPalette.heading(isDark)),
                       filled: true,
-                      fillColor: Colors.white,
+                      fillColor: AndalusianPalette.card(isDark),
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(12),
                         borderSide: BorderSide(color: const Color(0xFFC5A059).withAlpha(100)),
@@ -202,13 +204,14 @@ class _NamesOfAllahScreenState extends State<NamesOfAllahScreen> {
                     ),
                     itemCount: filtered.length,
                     itemBuilder: (context, index) {
+                      final isDark = Theme.of(context).brightness == Brightness.dark;
                       final item = filtered[index];
                       return InkWell(
                         onTap: () => _showNameDetails(item),
                         borderRadius: BorderRadius.circular(14),
                         child: Container(
                           decoration: BoxDecoration(
-                            color: Colors.white,
+                            color: AndalusianPalette.card(isDark),
                             borderRadius: BorderRadius.circular(14),
                             border: Border.all(
                               color: const Color(0xFFC5A059).withAlpha(100),
@@ -228,17 +231,17 @@ class _NamesOfAllahScreenState extends State<NamesOfAllahScreen> {
                               Text(
                                 item.name,
                                 textAlign: TextAlign.center,
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontFamily: 'Amiri',
                                   fontSize: 18,
                                   fontWeight: FontWeight.bold,
-                                  color: Color(0xFF0B3D2E),
+                                  color: AndalusianPalette.heading(isDark),
                                 ),
                               ),
                               const SizedBox(height: 4),
                               Text(
                                 item.transliteration,
-                                style: const TextStyle(fontSize: 10, color: Color(0xFF8C6D37)),
+                                style: TextStyle(fontSize: 10, color: isDark ? AndalusianPalette.darkAccentGold : const Color(0xFF8C6D37)),
                               ),
                             ],
                           ),

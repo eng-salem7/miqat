@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 
+import '../../../../app/theme/app_theme.dart';
+import 'package:miqat/features/quran/domain/quran_text.dart';
 import '../../data/prophet_stories_service.dart';
 import '../../domain/prophet_story_models.dart';
 
@@ -229,9 +231,11 @@ class _ProphetStoryScreenState extends State<ProphetStoryScreen> {
     if (!mounted) return;
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) {
+        final isDark = Theme.of(ctx).brightness == Brightness.dark;
+        return AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Row(
+        title: Row(
           children: [
             Icon(Icons.record_voice_over_rounded, color: Color(0xFFC5A059)),
             SizedBox(width: 8),
@@ -242,37 +246,43 @@ class _ProphetStoryScreenState extends State<ProphetStoryScreen> {
                   fontFamily: 'Amiri',
                   fontWeight: FontWeight.bold,
                   fontSize: 18,
-                  color: Color(0xFF0B3D2E),
+                  color: AndalusianPalette.heading(isDark),
                 ),
               ),
             ),
           ],
         ),
-        content: const Column(
+        content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
               'جهازك لا يحتوي حالياً على حزمة تحويل النص إلى كلام باللغة العربية (Arabic TTS).\n\n'
               'لتشغيل القراءة الصوتية باللغة العربية وتجنب قراءة النص بصوت إنجليزي:\n'
-              '1. افتح «إعدادات النظام» (Settings)\n'
-              '2. اختر «إمكانية الوصول» أو «النظام واللغة»\n'
-              '3. ادخل إلى «ضبط تحويل النص إلى كلام» (Text-to-Speech)\n'
-              '4. قم بتنزيل أو اختيار محرك الصوت العربي (Google TTS - العربية).',
-              style: TextStyle(fontSize: 13, height: 1.6, color: Colors.black87),
+              '١. افتح «إعدادات النظام» (Settings)\n'
+              '٢. اختر «إمكانية الوصول» أو «النظام واللغة»\n'
+              '٣. ادخل إلى «ضبط تحويل النص إلى كلام» (Text-to-Speech)\n'
+              '٤. قم بتنزيل أو اختيار محرك الصوت العربي (Google TTS - العربية).',
+              style: TextStyle(
+                  fontSize: 13,
+                  height: 1.6,
+                  color: AndalusianPalette.textPrimary(isDark)),
             ),
           ],
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text(
+            child: Text(
               'حسناً فهمت',
-              style: TextStyle(color: Color(0xFF0B3D2E), fontWeight: FontWeight.bold),
+              style: TextStyle(
+                  color: AndalusianPalette.heading(isDark),
+                  fontWeight: FontWeight.bold),
             ),
           ),
         ],
-      ),
+        );
+      },
     );
 
     ScaffoldMessenger.of(context).showSnackBar(
@@ -440,12 +450,13 @@ class _ProphetStoryScreenState extends State<ProphetStoryScreen> {
   }
 
   Widget _buildTtsBar(ProphetChapter chapter) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final percent = (_ttsProgress * 100).toInt();
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       decoration: BoxDecoration(
-        color: const Color(0xFF0B3D2E),
+        color: isDark ? AndalusianPalette.darkSurface : const Color(0xFF0B3D2E),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withAlpha(40),
@@ -505,7 +516,7 @@ class _ProphetStoryScreenState extends State<ProphetStoryScreen> {
                           ),
                           const SizedBox(width: 6),
                           Text(
-                            '$percent%',
+                            '${toArabicDigits(percent)}٪',
                             style: const TextStyle(
                               color: Color(0xFFC5A059),
                               fontSize: 11,
@@ -540,7 +551,7 @@ class _ProphetStoryScreenState extends State<ProphetStoryScreen> {
                       border: Border.all(color: const Color(0xFFC5A059).withAlpha(120)),
                     ),
                     child: Text(
-                      '${_speechRate}x',
+                      convertWesternDigits('${_speechRate}x'),
                       style: const TextStyle(
                         color: Color(0xFFC5A059),
                         fontSize: 11,
@@ -549,9 +560,9 @@ class _ProphetStoryScreenState extends State<ProphetStoryScreen> {
                     ),
                   ),
                   itemBuilder: (context) => const [
-                    PopupMenuItem(value: 0.35, child: Text('0.35x - هادئ جداً')),
-                    PopupMenuItem(value: 0.45, child: Text('0.45x - معتدل (افتراضي)')),
-                    PopupMenuItem(value: 0.55, child: Text('0.55x - سريع')),
+                    PopupMenuItem(value: 0.35, child: Text('٠.٣٥x - هادئ جداً')),
+                    PopupMenuItem(value: 0.45, child: Text('٠.٤٥x - معتدل (افتراضي)')),
+                    PopupMenuItem(value: 0.55, child: Text('٠.٥٥x - سريع')),
                   ],
                 ),
               ],
@@ -573,6 +584,7 @@ class _ProphetStoryScreenState extends State<ProphetStoryScreen> {
   }
 
   Widget _buildModeBanner() {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
       color: const Color(0xFFC5A059).withAlpha(30),
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -581,7 +593,7 @@ class _ProphetStoryScreenState extends State<ProphetStoryScreen> {
           Icon(
             _isKidsMode ? Icons.auto_awesome : Icons.menu_book,
             size: 18,
-            color: const Color(0xFF0B3D2E),
+            color: AndalusianPalette.heading(isDark),
           ),
           const SizedBox(width: 8),
           Expanded(
@@ -589,16 +601,18 @@ class _ProphetStoryScreenState extends State<ProphetStoryScreen> {
               _isKidsMode
                   ? 'أسلوب مبسط وميسر للأطفال والناشئة'
                   : 'قراءة مفصلة وشاملة مع الشواهد والدروس المستفادة',
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.bold,
-                color: Color(0xFF0B3D2E),
+                color: AndalusianPalette.heading(isDark),
               ),
             ),
           ),
           Text(
-            'حجم الخط: ${_fontSize.toInt()}',
-            style: const TextStyle(fontSize: 11, color: Colors.grey),
+            'حجم الخط: ${toArabicDigits(_fontSize.toInt())}',
+            style: TextStyle(
+                fontSize: 11,
+                color: AndalusianPalette.textSecondary(isDark)),
           ),
         ],
       ),
@@ -606,6 +620,7 @@ class _ProphetStoryScreenState extends State<ProphetStoryScreen> {
   }
 
   Widget _buildChaptersBar(List<ProphetChapter> chapters) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
       height: 50,
       padding: const EdgeInsets.symmetric(vertical: 6),
@@ -619,18 +634,27 @@ class _ProphetStoryScreenState extends State<ProphetStoryScreen> {
           return ChoiceChip(
             selected: isSelected,
             label: Text(
-              'الفصل ${index + 1}',
+              'الفصل ${toArabicDigits(index + 1)}',
               style: TextStyle(
                 fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                color: isSelected ? Colors.white : const Color(0xFF0B3D2E),
+                color: isSelected
+                    ? Colors.white
+                    : AndalusianPalette.heading(isDark),
               ),
             ),
-            selectedColor: const Color(0xFF0B3D2E),
-            backgroundColor: Colors.white,
+            selectedColor:
+                isDark ? AndalusianPalette.darkPrimary : const Color(0xFF0B3D2E),
+            backgroundColor: AndalusianPalette.card(isDark),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(16),
               side: BorderSide(
-                color: isSelected ? const Color(0xFF0B3D2E) : const Color(0xFFC5A059),
+                color: isSelected
+                    ? (isDark
+                        ? AndalusianPalette.darkAccentGold
+                        : const Color(0xFF0B3D2E))
+                    : (isDark
+                        ? AndalusianPalette.darkBorder
+                        : const Color(0xFFC5A059)),
               ),
             ),
             onSelected: (selected) {
@@ -648,6 +672,7 @@ class _ProphetStoryScreenState extends State<ProphetStoryScreen> {
   }
 
   Widget _buildChapterCard(ProphetChapter chapter, int totalChapters) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Card(
       elevation: 2,
       shape: RoundedRectangleBorder(
@@ -666,11 +691,11 @@ class _ProphetStoryScreenState extends State<ProphetStoryScreen> {
                 Expanded(
                   child: Text(
                     chapter.titleAr,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontFamily: 'Amiri',
                       fontSize: 20,
                       fontWeight: FontWeight.bold,
-                      color: Color(0xFF0B3D2E),
+                      color: AndalusianPalette.heading(isDark),
                     ),
                   ),
                 ),
@@ -679,13 +704,15 @@ class _ProphetStoryScreenState extends State<ProphetStoryScreen> {
                   icon: Icon(
                     _isTtsPlaying ? Icons.record_voice_over : Icons.record_voice_over_outlined,
                     size: 22,
-                    color: _isTtsPlaying ? const Color(0xFFC5A059) : const Color(0xFF0B3D2E),
+                    color: _isTtsPlaying
+                        ? const Color(0xFFC5A059)
+                        : AndalusianPalette.heading(isDark),
                   ),
                   onPressed: () => _toggleTtsForChapter(chapter),
                 ),
                 IconButton(
                   tooltip: 'نسخ الفصل',
-                  icon: const Icon(Icons.copy_rounded, size: 20, color: Color(0xFF8C6D37)),
+                  icon: Icon(Icons.copy_rounded, size: 20, color: isDark ? AndalusianPalette.darkAccentGold : const Color(0xFF8C6D37)),
                   onPressed: () {
                     Clipboard.setData(ClipboardData(
                       text: '${chapter.titleAr}\n\n${chapter.contentAr}',
@@ -707,7 +734,7 @@ class _ProphetStoryScreenState extends State<ProphetStoryScreen> {
                 fontFamily: 'Amiri',
                 fontSize: _fontSize,
                 height: 2.1,
-                color: const Color(0xFF1B2E24),
+                color: AndalusianPalette.textPrimary(isDark),
               ),
             ),
 
@@ -724,9 +751,11 @@ class _ProphetStoryScreenState extends State<ProphetStoryScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Row(
+                    Row(
                       children: [
-                        Icon(Icons.menu_book_rounded, size: 16, color: Color(0xFF0B3D2E)),
+                        Icon(Icons.menu_book_rounded,
+                            size: 16,
+                            color: AndalusianPalette.heading(isDark)),
                         SizedBox(width: 6),
                         Text(
                           'الشواهد القرآنية الكريمة:',
@@ -734,7 +763,7 @@ class _ProphetStoryScreenState extends State<ProphetStoryScreen> {
                             fontFamily: 'Amiri',
                             fontWeight: FontWeight.bold,
                             fontSize: 14,
-                            color: Color(0xFF0B3D2E),
+                            color: AndalusianPalette.heading(isDark),
                           ),
                         ),
                       ],
@@ -747,9 +776,12 @@ class _ProphetStoryScreenState extends State<ProphetStoryScreen> {
                         return Chip(
                           label: Text(
                             ref,
-                            style: const TextStyle(fontSize: 12, color: Color(0xFF0B3D2E), fontWeight: FontWeight.bold),
+                            style: TextStyle(
+                                fontSize: 12,
+                                color: AndalusianPalette.heading(isDark),
+                                fontWeight: FontWeight.bold),
                           ),
-                          backgroundColor: Colors.white,
+                          backgroundColor: AndalusianPalette.card(isDark),
                           side: BorderSide(color: const Color(0xFFC5A059).withAlpha(120)),
                         );
                       }).toList(),
@@ -772,9 +804,13 @@ class _ProphetStoryScreenState extends State<ProphetStoryScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Row(
+                    Row(
                       children: [
-                        Icon(Icons.lightbulb_outline_rounded, size: 18, color: Color(0xFF8C6D37)),
+                        Icon(Icons.lightbulb_outline_rounded,
+                            size: 18,
+                            color: isDark
+                                ? AndalusianPalette.darkAccentGold
+                                : const Color(0xFF8C6D37)),
                         SizedBox(width: 6),
                         Text(
                           'الدروس والعبر المستفادة:',
@@ -782,7 +818,9 @@ class _ProphetStoryScreenState extends State<ProphetStoryScreen> {
                             fontFamily: 'Amiri',
                             fontWeight: FontWeight.bold,
                             fontSize: 15,
-                            color: Color(0xFF8C6D37),
+                            color: isDark
+                                ? AndalusianPalette.darkAccentGold
+                                : const Color(0xFF8C6D37),
                           ),
                         ),
                       ],
@@ -794,11 +832,20 @@ class _ProphetStoryScreenState extends State<ProphetStoryScreen> {
                         child: Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text('• ', style: TextStyle(color: Color(0xFF8C6D37), fontSize: 16, fontWeight: FontWeight.bold)),
+                            Text('• ',
+                                style: TextStyle(
+                                    color: isDark
+                                        ? AndalusianPalette.darkAccentGold
+                                        : const Color(0xFF8C6D37),
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.bold)),
                             Expanded(
                               child: Text(
                                 lesson,
-                                style: const TextStyle(fontSize: 14, color: Colors.black87, height: 1.5),
+                                style: TextStyle(
+                                    fontSize: 14,
+                                    color: AndalusianPalette.textPrimary(isDark),
+                                    height: 1.5),
                               ),
                             ),
                           ],

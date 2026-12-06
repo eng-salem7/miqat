@@ -7,9 +7,11 @@ import 'package:go_router/go_router.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 
+import 'package:miqat/app/theme/app_theme.dart';
 import 'package:miqat/features/quran/domain/quran_models.dart';
 import 'package:miqat/features/quran/domain/quran_text.dart';
 import 'package:miqat/features/quran/presentation/providers/quran_providers.dart';
+import 'package:miqat/features/hifz/data/arabic_speech_pack_service.dart';
 import 'package:miqat/features/hifz/data/hifz_audio_recorder.dart';
 import 'package:miqat/features/hifz/data/mistakes_store.dart';
 import 'package:miqat/features/hifz/data/recitation_engine.dart';
@@ -26,6 +28,14 @@ import 'package:miqat/services/misbar_recitation_service.dart';
 /// قيد معروف: التعرف الصوتي يعتمد على جهاز المستخدم (speech_to_text)
 /// وقد يخطئ في سماع كلمة صحيحة؛ وملاحظات التجويد آلية وقد تخطئ.
 /// لا تغني عن القراءة على معلّم متقن.
+///
+/// قيد الحزمة العربية: التسميع الصوتي دون إنترنت يتطلب حزمة التعرف
+/// الصوتي العربية مثبّتة على الجهاز، والتطبيق «يُلزم» بها: لا يبدأ
+/// جلسة صوتية دون نت قبل تثبيتها، بل يعرض شاشة تنزيلها أولاً (انظر
+/// ArabicSpeechPackService). أندرويد لا يسمح لتطبيق خارجي بتنزيل
+/// الحزمة بنفسه، فالتطبيق يفتح صفحة التنزيل الرسمية في إعدادات
+/// النظام؛ التنزيل يحتاج إنترنت مرة واحدة فقط، وبعدها يعمل التسميع
+/// دون إنترنت تماماً. البديل الوحيد دون الحزمة هو «نمط مسبار».
 class TasmeeScreen extends ConsumerStatefulWidget {
   const TasmeeScreen({
     super.key,
@@ -89,15 +99,30 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
   Timer? _speechRestartTimer;
   String _lastChunk = '';
 
+  /// عدّاد أخطاء التعرف الصوتي المتتالية دون نتيجة ناجحة.
+  /// عند 3 أخطاء يتوقف الصوت ويتحول تلقائياً إلى «نمط مسبار»
+  /// بدل إعادة تشغيل الاستماع بلا حد. يُصفَّر عند كل نتيجة
+  /// ناجحة وعند بدء كل جلسة.
+  int _speechErrorCount = 0;
+
   // نمط مسبار الاحتياطي (اختيار الكلمة التالية) عند غياب الصوت.
   bool _useMisbarFallback = false;
   MisbarQuestion? _misbarQuestion;
   int? _selectedMisbarOptionIndex;
 
   /// هل وجدنا لغة عربية في التعرف الصوتي على الجهاز؟ null = لم نفحص
-  /// بعد. غياب العربية هنا يعني غالباً أن حزمة العربية دون نت غير
-  /// مثبّتة على الجهاز، فيُعرض للمستخدم تنبيه مع زر فتح الإعدادات.
+  /// بعد. غياب العربية هنا يعني أن حزمة العربية دون نت غير مثبّتة
+  /// على الجهاز، فيُلزم التطبيق المستخدم بتنزيلها أولاً (شاشة
+  /// التنزيل) قبل أي جلسة تسميع صوتي.
   bool? _onDeviceArabicAvailable;
+
+  /// حالة حزمة العربية (بطاقة الإعدادات + شاشة التنزيل الإلزامية).
+  ArabicPackStatus _arabicPackStatus = ArabicPackStatus.unknown;
+  bool _packStatusChecking = false;
+
+  /// true عندما تعرض الشاشة بوابة تنزيل الحزمة بدل إعدادات التسميع
+  /// (الحزمة غير مثبّتة والمستخدم ضغط «ابدأ التسميع»).
+  bool _showPackGate = false;
 
   /// تنبيه «كلمة غير مؤكدة» عند انخفاض ثقة التعرف الصوتي: لا يُسجَّل
   /// الخطأ نهائياً قبل إعادة قراءة الكلمة.
@@ -119,6 +144,12 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
     _selectedJuz = widget.juzNumber?.clamp(1, 30) ?? 1;
     _fromAyah = widget.fromAyah ?? 1;
     _toAyah = widget.toAyah ?? 7;
+    // افحص حالة الحزمة العربية فور فتح الشاشة، لتظهر بطاقة
+    // «تنزيل الحزمة العربية» بحالتها الصحيحة قبل أن يضغط المستخدم
+    // «ابدأ التسميع».
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _refreshPackStatus();
+    });
   }
 
   @override
@@ -143,7 +174,21 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
     return surah.ayahs.sublist(from - 1, to);
   }
 
-  Future<void> _startSession(QuranData data) async {
+  /// يبدأ جلسة تسميع. الإلزام بالحزمة العربية: إن لم تكن الحزمة
+  /// مثبّتة لا يبدأ التسجيل الصوتي أبداً، بل تُعرض شاشة التنزيل
+  /// أولاً ([_showPackGate])، والبديل الوحيد هو نمط مسبار
+  /// ([forceMisbar] = true) الذي يعمل باللمس دون صوت.
+  Future<void> _startSession(
+    QuranData data, {
+    bool forceMisbar = false,
+  }) async {
+    if (!forceMisbar) {
+      final hasArabic = await _checkOnDeviceArabic();
+      if (!hasArabic && mounted) {
+        setState(() => _showPackGate = true);
+        return;
+      }
+    }
     final ayahs = _buildAyahs(data);
     if (ayahs.isEmpty) return;
     final tokens = RecitationEngine.buildTokens(ayahs);
@@ -166,6 +211,7 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
       _misbarQuestion = null;
       _selectedMisbarOptionIndex = null;
       _lastChunk = '';
+      _speechErrorCount = 0;
       _sessionAudioPath = null;
       _audioRecordingActive = false;
     });
@@ -179,6 +225,14 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
         _sessionAudioPath = audioPath;
         _audioRecordingActive = audioPath != null;
       });
+    }
+    if (forceMisbar) {
+      // بديل الحزمة الوحيد: نمط مسبار باللمس، دون أي تسجيل صوتي.
+      if (mounted) {
+        setState(() => _useMisbarFallback = true);
+        _loadNextMisbarQuestion();
+      }
+      return;
     }
     await _startVoice();
   }
@@ -255,6 +309,30 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
     debugPrint('Tasmee speech error: $error');
     if (!mounted) return;
     if (_continuousVoiceActive && _sessionActive && !_finished) {
+      _speechErrorCount++;
+      if (_speechErrorCount >= 3) {
+        // ثلاث أخطاء متتالية دون نتيجة ناجحة: أوقف الصوت وحوّل
+        // تلقائياً إلى «نمط مسبار» بدل إعادة تشغيل الاستماع بلا حد.
+        _continuousVoiceActive = false;
+        _speechRestartTimer?.cancel();
+        unawaited(_speech.stop());
+        _speechErrorCount = 0;
+        setState(() {
+          _isSpeechListening = false;
+          _useMisbarFallback = true;
+        });
+        _loadNextMisbarQuestion();
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+                'تعذّر التعرف الصوتي بعد عدة محاولات — تم التحويل تلقائياً إلى «نمط مسبار» أوفلاين.'),
+            backgroundColor: Color(0xFF156575),
+            behavior: SnackBarBehavior.floating,
+            duration: Duration(seconds: 4),
+          ),
+        );
+        return;
+      }
       _scheduleSpeechRestart();
     } else if (_isSpeechListening) {
       setState(() => _isSpeechListening = false);
@@ -276,9 +354,8 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
   }
 
   /// يفحص قبل بدء التسميع إن كانت العربية متوفرة في التعرف الصوتي
-  /// على الجهاز (on-device). غيابها يعني غالباً أن حزمة اللغة
-  /// العربية دون نت غير مثبّتة على الجهاز — عندها يُعرض تنبيه واضح
-  /// مع زر فتح إعدادات الجهاز لتثبيتها، والمتابعة بنمط مسبار أوفلاين.
+  /// على الجهاز (on-device). غيابها يعني أن حزمة اللغة العربية
+  /// دون نت غير مثبّتة على الجهاز.
   ///
   /// قيد: مكتبة speech_to_text لا تكشف مباشرة عن وجود حزمة اللغة
   /// دون نت؛ وجود لغة عربية في locales() أفضل إشارة متاحة، وطلب
@@ -293,7 +370,14 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
       final hasArabic =
           locales.any((l) => l.localeId.startsWith('ar'));
       if (mounted) {
-        setState(() => _onDeviceArabicAvailable = hasArabic);
+        setState(() {
+          _onDeviceArabicAvailable = hasArabic;
+          _arabicPackStatus =
+              ArabicSpeechPackService.instance.statusFrom(
+            speechAvailable: true,
+            hasArabic: hasArabic,
+          );
+        });
       }
       return hasArabic;
     } catch (_) {
@@ -301,39 +385,52 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
     }
   }
 
-  Future<void> _showMissingArabicPackDialog() async {
-    if (!mounted) return;
-    final useFallback = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('حزمة العربية دون نت غير متوفرة'),
-        content: const Text(
-          'لم نجد اللغة العربية في التعرف الصوتي على جهازك. '
-          'غالباً لم تُثبَّت حزمة العربية دون إنترنت بعد، فدقة التسميع '
-          'ستكون منخفضة أو قد لا يعمل الصوت إطلاقاً.\n\n'
-          'ثبّت حزمة العربية من إعدادات لغة الجهاز (إعدادات النظام > '
-          'اللغة والإدخال > التعرف الصوتي دون نت)، ثم أعد المحاولة. '
-          'أو تابع الآن بنمط مسبار أوفلاين باللمس.',
-          style: TextStyle(height: 1.7),
+  /// يحدّث حالة حزمة العربية لعرضها في بطاقة الإعدادات. يُستدعى
+  /// عند فتح الشاشة، وعند العودة من صفحة التنزيل عبر «أعد الفحص».
+  /// يعيد true إن كانت الحزمة مثبّتة.
+  Future<bool> _refreshPackStatus() async {
+    if (_packStatusChecking) return _arabicPackStatus ==
+        ArabicPackStatus.installed;
+    _packStatusChecking = true;
+    if (mounted) {
+      setState(() => _arabicPackStatus = ArabicPackStatus.checking);
+    }
+    try {
+      if (!_isSpeechAvailable) {
+        await _initSpeechRecognizer();
+      }
+      if (!_isSpeechAvailable) {
+        if (mounted) {
+          setState(
+              () => _arabicPackStatus = ArabicPackStatus.unsupported);
+        }
+        return false;
+      }
+      final hasArabic = await _checkOnDeviceArabic();
+      return hasArabic;
+    } finally {
+      _packStatusChecking = false;
+    }
+  }
+
+  /// يفتح صفحة تنزيل الحزمة العربية الرسمية في إعدادات النظام
+  /// (عبر ArabicSpeechPackService). إن تعذّر فتحها يُعرض المسار
+  /// اليدوي للمستخدم.
+  Future<void> _openPackDownload() async {
+    final opened = await ArabicSpeechPackService.instance
+        .openDownloadSettings();
+    if (!opened && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'تعذّر فتح صفحة التنزيل تلقائياً — افتحها يدوياً: '
+            '${ArabicSpeechPackService.manualSettingsPath}',
+          ),
+          backgroundColor: const Color(0xFFD32F2F),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 8),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('متابعة بنمط مسبار'),
-          ),
-          FilledButton(
-            onPressed: () {
-              Navigator.pop(context, false);
-              openAppSettings();
-            },
-            child: const Text('فتح الإعدادات'),
-          ),
-        ],
-      ),
-    );
-    if (useFallback == true && mounted) {
-      setState(() => _useMisbarFallback = true);
-      _loadNextMisbarQuestion();
+      );
     }
   }
 
@@ -359,14 +456,18 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
       return;
     }
 
-    // فحص توفر العربية على الجهاز قبل بدء الاستماع.
+    // فحص توفر العربية على الجهاز قبل بدء الاستماع. الوصول إلى هنا
+    // دون حزمة يعني أن حالتها تغيّرت بعد بوابة التنزيل، فشبكة
+    // الأمان هنا هي التحويل المباشر إلى نمط مسبار دون حوار.
     final hasArabic = await _checkOnDeviceArabic();
     if (!hasArabic && mounted) {
-      await _showMissingArabicPackDialog();
+      setState(() => _useMisbarFallback = true);
+      _loadNextMisbarQuestion();
       return;
     }
 
     _continuousVoiceActive = true;
+    _speechErrorCount = 0;
     await _startListeningSession();
   }
 
@@ -419,6 +520,10 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
       await _speech.listen(
         onResult: (result) {
           if (!mounted || !_continuousVoiceActive || _finished) return;
+          // نتيجة ناجحة: صفّر عدّاد الأخطاء المتتالية.
+          if (result.recognizedWords.isNotEmpty) {
+            _speechErrorCount = 0;
+          }
           // ثقة أفضل بديل تعرف صوتي، إن أبلغت المنصة عنها.
           // speech_to_text 7: result.alternates[].confidence (0..1).
           double? confidence;
@@ -724,9 +829,11 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final quranDataAsync = ref.watch(quranDataProvider);
     return Scaffold(
-      backgroundColor: const Color(0xFFFDFBF7),
+      backgroundColor:
+          isDark ? AndalusianPalette.darkBg : const Color(0xFFFDFBF7),
       appBar: AppBar(
         title: const Text('التسميع بالصوت'),
         backgroundColor: const Color(0xFF0B3D2E),
@@ -745,12 +852,343 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
         loading: () =>
             const Center(child: CircularProgressIndicator(color: Color(0xFF0B3D2E))),
         error: (err, _) => Center(child: Text('خطأ في تحميل القرآن:\n$err')),
-        data: (data) => _sessionActive ? _buildSession(data) : _buildSetup(data),
+        data: (data) => _showPackGate
+            ? _buildArabicPackGate(data)
+            : _sessionActive
+                ? _buildSession(data)
+                : _buildSetup(data),
+      ),
+    );
+  }
+
+  /// بطاقة حالة الحزمة العربية في إعدادات التسميع: تعرض الحالة
+  /// (مثبّتة / غير مثبّتة / جارٍ الفحص / غير مدعومة) وزر «تنزيل
+  /// الحزمة العربية» عند غيابها. الألوان من ثيم التطبيق فتعمل في
+  /// الوضع الليلي والفاتح معاً، وكل الأرقام بالأرقام المشرقية.
+  Widget _buildPackStatusCard() {
+    final scheme = Theme.of(context).colorScheme;
+    switch (_arabicPackStatus) {
+      case ArabicPackStatus.checking:
+      case ArabicPackStatus.unknown:
+        return Card(
+          elevation: 0,
+          color: scheme.surfaceContainerHighest,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: scheme.primary,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                const Expanded(
+                  child: Text(
+                    'جارٍ فحص الحزمة العربية…',
+                    style: TextStyle(fontSize: 14, height: 1.6),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      case ArabicPackStatus.installed:
+        return Card(
+          elevation: 0,
+          color: scheme.primaryContainer,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.check_circle_rounded,
+                  color: scheme.onPrimaryContainer,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    'الحزمة العربية مثبّتة — التسميع الصوتي يعمل دون إنترنت',
+                    style: TextStyle(
+                      fontSize: 14,
+                      height: 1.6,
+                      fontWeight: FontWeight.bold,
+                      color: scheme.onPrimaryContainer,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'أعد الفحص',
+                  icon: Icon(
+                    Icons.refresh_rounded,
+                    color: scheme.onPrimaryContainer,
+                  ),
+                  onPressed: _refreshPackStatus,
+                ),
+              ],
+            ),
+          ),
+        );
+      case ArabicPackStatus.unsupported:
+        return Card(
+          elevation: 0,
+          color: scheme.surfaceContainerHighest,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Row(
+              children: [
+                Icon(Icons.devices_rounded, color: scheme.onSurfaceVariant),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    'التعرف الصوتي غير متوفر على هذا الجهاز — التسميع متاح بنمط مسبار فقط.',
+                    style: TextStyle(
+                      fontSize: 14,
+                      height: 1.6,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      case ArabicPackStatus.notInstalled:
+        return Card(
+          elevation: 0,
+          color: scheme.errorContainer,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      Icons.warning_amber_rounded,
+                      color: scheme.onErrorContainer,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        'الحزمة العربية غير مثبّتة — لن يعمل التسميع الصوتي دون إنترنت حتى تنزّلها.',
+                        style: TextStyle(
+                          fontSize: 14,
+                          height: 1.6,
+                          fontWeight: FontWeight.bold,
+                          color: scheme.onErrorContainer,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                FilledButton.icon(
+                  icon: const Icon(Icons.download_rounded),
+                  label: const Text('تنزيل الحزمة العربية'),
+                  onPressed: _openPackDownload,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'التنزيل يحتاج إنترنت مرة واحدة فقط، وبعده يعمل التسميع دون إنترنت تماماً.',
+                  style: TextStyle(
+                    fontSize: 12,
+                    height: 1.6,
+                    color: scheme.onErrorContainer,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+              ],
+            ),
+          ),
+        );
+    }
+  }
+
+  /// شاشة التنزيل الإلزامية: تظهر بدل إعدادات التسميع عندما يضغط
+  /// المستخدم «ابدأ التسميع» والحزمة العربية غير مثبّتة. لا يبدأ
+  /// أي تسجيل صوتي من هنا؛ الخيارات: تنزيل الحزمة، أو إعادة
+  /// الفحص بعد التنزيل، أو المتابعة بنمط مسبار فقط.
+  Widget _buildArabicPackGate(QuranData data) {
+    final scheme = Theme.of(context).colorScheme;
+    final steps = ArabicSpeechPackService.downloadSteps;
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: scheme.errorContainer,
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Column(
+              children: [
+                Icon(
+                  Icons.language_rounded,
+                  size: 44,
+                  color: scheme.onErrorContainer,
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  'التسميع الصوتي يحتاج الحزمة العربية',
+                  style: TextStyle(
+                    fontFamily: 'Amiri',
+                    fontSize: 20,
+                    fontWeight: FontWeight.bold,
+                    color: scheme.onErrorContainer,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'حزمة التعرف الصوتي العربية دون إنترنت غير مثبّتة على جهازك، فلن يسمع التطبيق تلاوتك. التطبيق لا يستطيع تنزيل الحزمة بنفسه لأنها حزمة نظام، لكنه يفتح لك صفحة التنزيل الرسمية — نزّلها مرة واحدة وسيعمل التسميع بعدها دون إنترنت تماماً.',
+                  style: TextStyle(
+                    fontSize: 13,
+                    height: 1.7,
+                    color: scheme.onErrorContainer,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          const Text(
+            'خطوات التنزيل:',
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+          ),
+          const SizedBox(height: 8),
+          Card(
+            elevation: 0,
+            color: scheme.surfaceContainerHighest,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                children: [
+                  for (var i = 0; i < steps.length; i++) ...[
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Container(
+                          width: 28,
+                          height: 28,
+                          decoration: BoxDecoration(
+                            color: scheme.primary,
+                            shape: BoxShape.circle,
+                          ),
+                          alignment: Alignment.center,
+                          child: Text(
+                            toArabicDigits(i + 1),
+                            style: TextStyle(
+                              color: scheme.onPrimary,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            steps[i],
+                            style: const TextStyle(
+                              fontSize: 13,
+                              height: 1.7,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (i < steps.length - 1) const SizedBox(height: 12),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 20),
+          FilledButton.icon(
+            icon: const Icon(Icons.download_rounded),
+            label: const Text(
+              'تنزيل الحزمة العربية',
+              style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+            ),
+            style: FilledButton.styleFrom(
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            onPressed: _openPackDownload,
+          ),
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            icon: const Icon(Icons.refresh_rounded),
+            label: const Text('أعد الفحص'),
+            style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(vertical: 13),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            onPressed: () async {
+              final installed = await _refreshPackStatus();
+              if (!mounted) return;
+              if (installed) {
+                setState(() => _showPackGate = false);
+                await _startSession(data);
+              } else {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text(
+                      'الحزمة العربية ما زالت غير مثبّتة — أكمل التنزيل من صفحة الإعدادات ثم أعد الفحص.',
+                    ),
+                    behavior: SnackBarBehavior.floating,
+                    duration: Duration(seconds: 4),
+                  ),
+                );
+              }
+            },
+          ),
+          const SizedBox(height: 10),
+          TextButton.icon(
+            icon: const Icon(Icons.quiz_rounded),
+            label: const Text('متابعة بنمط مسبار (بدون صوت)'),
+            onPressed: () {
+              setState(() => _showPackGate = false);
+              _startSession(data, forceMisbar: true);
+            },
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'التنزيل يحتاج إنترنت مرة واحدة فقط. وإن لم تُفتح صفحة التنزيل تلقائياً، افتحها يدوياً: إعدادات النظام > النظام > اللغات والإدخال > الإدخال الصوتي > التعرف على الكلام دون إنترنت > العربية.',
+            style: TextStyle(fontSize: 12, height: 1.7),
+            textAlign: TextAlign.center,
+          ),
+        ],
       ),
     );
   }
 
   Widget _buildSetup(QuranData data) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final surah = data.surah(_selectedSurah);
     final ayahCount = surah.ayahs.length;
     return SingleChildScrollView(
@@ -761,11 +1199,12 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              color: const Color(0xFF0B3D2E).withAlpha(15),
+              color: AndalusianPalette.heading(isDark).withAlpha(15),
               borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: const Color(0xFF0B3D2E).withAlpha(40)),
+              border: Border.all(
+                  color: AndalusianPalette.heading(isDark).withAlpha(40)),
             ),
-            child: const Column(
+            child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
@@ -774,7 +1213,7 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
                     fontFamily: 'Amiri',
                     fontSize: 18,
                     fontWeight: FontWeight.bold,
-                    color: Color(0xFF0B3D2E),
+                    color: AndalusianPalette.heading(isDark),
                   ),
                 ),
                 SizedBox(height: 6),
@@ -901,6 +1340,10 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
             ),
           ],
           const SizedBox(height: 24),
+          // بطاقة حالة الحزمة العربية (إعدادات التسميع): مثبّتة /
+          // غير مثبّتة / جارٍ الفحص، مع زر تنزيلها من هنا.
+          _buildPackStatusCard(),
+          const SizedBox(height: 16),
           ElevatedButton.icon(
             icon: const Icon(Icons.mic_rounded),
             label: const Text(
@@ -922,9 +1365,12 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
             onPressed: () => _startSession(data),
           ),
           const SizedBox(height: 16),
-          const Text(
-            'ملاحظات النطق والتجويد في التسميع آلية وقد تخطئ، ولا تغني عن القراءة على معلّم متقن. التسميع يعمل دون إنترنت، وصوتك يُعالج على جهازك.',
-            style: TextStyle(fontSize: 12, color: Colors.black54, height: 1.6),
+          Text(
+            'ملاحظات النطق والتجويد في التسميع آلية وقد تخطئ، ولا تغني عن القراءة على معلّم متقن. التسميع الصوتي يعمل دون إنترنت بشرط تثبيت الحزمة العربية (التنزيل يحتاج إنترنت مرة واحدة فقط)، وصوتك يُعالج على جهازك.',
+            style: TextStyle(
+                fontSize: 12,
+                color: AndalusianPalette.textSecondary(isDark),
+                height: 1.6),
             textAlign: TextAlign.center,
           ),
         ],
@@ -933,6 +1379,7 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
   }
 
   Widget _buildSession(QuranData data) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     if (_finished) return _buildSummary();
     final progress =
         _tokens.isEmpty ? 0.0 : _currentIndex / _tokens.length;
@@ -955,18 +1402,20 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
                     _scope == _TasmeeScope.juz
                         ? 'الجزء ${toArabicDigits(_selectedJuz)}'
                         : data.surah(_selectedSurah).name,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontFamily: 'Amiri',
                       fontSize: 18,
                       fontWeight: FontWeight.bold,
-                      color: Color(0xFF0B3D2E),
+                      color: AndalusianPalette.heading(isDark),
                     ),
                   ),
                   Text(
                     'الكلمة ${toArabicDigits(_currentIndex + 1)} من ${toArabicDigits(_tokens.length)}',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 12,
-                      color: Color(0xFF8C6D37),
+                      color: isDark
+                          ? AndalusianPalette.darkAccentGold
+                          : const Color(0xFF8C6D37),
                       fontWeight: FontWeight.bold,
                     ),
                   ),
@@ -978,7 +1427,9 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
                 child: LinearProgressIndicator(
                   value: progress,
                   minHeight: 8,
-                  backgroundColor: Colors.grey[200],
+                  backgroundColor: isDark
+                      ? AndalusianPalette.darkBorder
+                      : Colors.grey[200],
                   valueColor: const AlwaysStoppedAnimation<Color>(
                     Color(0xFFC5A059),
                   ),
@@ -988,7 +1439,7 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
                 const SizedBox(height: 6),
                 Text(
                   'الآية الحالية: ${toArabicDigits(currentAyah.numberInSurah)} · صفحة ${toArabicDigits(currentAyah.page)}',
-                  style: const TextStyle(fontSize: 12, color: Colors.black54),
+                  style: TextStyle(fontSize: 12, color: AndalusianPalette.textSecondary(isDark)),
                 ),
               ],
             ],
@@ -999,9 +1450,14 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
             margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: const Color(0xFFFFEBEE),
+              color: isDark
+                  ? const Color(0xFF3D0C0C)
+                  : const Color(0xFFFFEBEE),
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: const Color(0xFFFFCDD2)),
+              border: Border.all(
+                  color: isDark
+                      ? const Color(0xFF7F1D1D)
+                      : const Color(0xFFFFCDD2)),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1014,9 +1470,11 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
                     Expanded(
                       child: Text(
                         _activeAlert!,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontWeight: FontWeight.bold,
-                          color: Color(0xFFB71C1C),
+                          color: isDark
+                              ? const Color(0xFFFF8A80)
+                              : const Color(0xFFB71C1C),
                         ),
                       ),
                     ),
@@ -1026,9 +1484,11 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
                   const SizedBox(height: 6),
                   Text(
                     _activeTajweedNote!,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 12,
-                      color: Color(0xFF6D4C41),
+                      color: isDark
+                          ? const Color(0xFFD7CCC8)
+                          : const Color(0xFF6D4C41),
                       height: 1.5,
                     ),
                   ),
@@ -1041,21 +1501,31 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
             margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: const Color(0xFFFFF8E1),
+              color: isDark
+                  ? const Color(0xFF3A2E0A)
+                  : const Color(0xFFFFF8E1),
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: const Color(0xFFFFE082)),
+              border: Border.all(
+                  color: isDark
+                      ? const Color(0xFF8C6D37)
+                      : const Color(0xFFFFE082)),
             ),
             child: Row(
               children: [
-                const Icon(Icons.help_outline_rounded,
-                    color: Color(0xFF8C6D37), size: 20),
+                Icon(Icons.help_outline_rounded,
+                    color: isDark
+                        ? AndalusianPalette.darkAccentGold
+                        : const Color(0xFF8C6D37),
+                    size: 20),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     _uncertainBanner!,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontWeight: FontWeight.bold,
-                      color: Color(0xFF6D4C41),
+                      color: isDark
+                          ? const Color(0xFFFFE082)
+                          : const Color(0xFF6D4C41),
                       fontSize: 13,
                     ),
                   ),
@@ -1083,7 +1553,7 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
                       : Icons.warning_amber_rounded,
                   size: 14,
                   color: _onDeviceArabicAvailable!
-                      ? const Color(0xFF0B3D2E)
+                      ? AndalusianPalette.heading(isDark)
                       : const Color(0xFFD32F2F),
                 ),
                 const SizedBox(width: 4),
@@ -1091,7 +1561,7 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
                   _onDeviceArabicAvailable!
                       ? 'التعرف الصوتي على الجهاز (أوفلاين) — دقته تعتمد على جهازك وحزمة العربية.'
                       : 'العربية دون نت غير مثبّتة على هذا الجهاز — قد تكون دقة التسميع منخفضة.',
-                  style: const TextStyle(fontSize: 11, color: Colors.black54),
+                  style: TextStyle(fontSize: 11, color: AndalusianPalette.textSecondary(isDark)),
                 ),
               ],
             ),
@@ -1107,14 +1577,14 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
                 size: 14,
                 color: _audioRecordingActive
                     ? const Color(0xFFD32F2F)
-                    : Colors.black38,
+                    : AndalusianPalette.textSecondary(isDark),
               ),
               const SizedBox(width: 4),
               Text(
                 _audioRecordingActive
                     ? 'يُسجَّل صوتياً الآن — يُحفظ على جهازك فقط لمراجعة أخطائك.'
                     : 'التسجيل الصوتي غير متاح في هذه الجلسة — ستُسجَّل الأخطاء نصاً فقط.',
-                style: const TextStyle(fontSize: 11, color: Colors.black54),
+                style: TextStyle(fontSize: 11, color: AndalusianPalette.textSecondary(isDark)),
               ),
             ],
           ),
@@ -1126,13 +1596,15 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
           ),
         ),
         _buildControlBar(),
-        const Padding(
-          padding: EdgeInsets.fromLTRB(16, 4, 16, 12),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
           child: Text(
             'دقة التسميع تعتمد على جهازك وحزمة العربية دون نت. '
             'ملاحظات النطق والتجويد آلية وتقديرية وقد تخطئ، '
             'ولا تغني عن القراءة على معلّم متقن.',
-            style: TextStyle(fontSize: 11, color: Colors.black45),
+            style: TextStyle(
+                fontSize: 11,
+                color: AndalusianPalette.textSecondary(isDark)),
             textAlign: TextAlign.center,
           ),
         ),
@@ -1141,6 +1613,7 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
   }
 
   Widget _buildWordsArea(QuranData data) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     if (_useMisbarFallback && _misbarQuestion != null) {
       return _buildMisbarCard();
     }
@@ -1159,9 +1632,12 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
           margin: const EdgeInsets.only(bottom: 14),
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-            color: Colors.white,
+            color: AndalusianPalette.card(isDark),
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: const Color(0xFFE5D4A3)),
+            border: Border.all(
+                color: isDark
+                    ? AndalusianPalette.darkBorder
+                    : const Color(0xFFE5D4A3)),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1175,10 +1651,12 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
               Align(
                 alignment: Alignment.centerLeft,
                 child: Text(
-                  '﴿${toArabicDigits(ayah.numberInSurah)}﴾',
-                  style: const TextStyle(
+                  ayahEndMarker(ayah.numberInSurah),
+                  style: TextStyle(
                     fontSize: 13,
-                    color: Color(0xFF8C6D37),
+                    color: isDark
+                        ? AndalusianPalette.darkAccentGold
+                        : const Color(0xFF8C6D37),
                     fontWeight: FontWeight.bold,
                   ),
                 ),
@@ -1195,27 +1673,28 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
   }
 
   Widget _buildWordChip(int index) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final token = _tokens[index];
     final revealed = index < _currentIndex || _manualRevealed.contains(index);
     final isCurrent = index == _currentIndex;
     final isMistake = _mistakeIndices.contains(index);
     final isHinted = _hintedIndex == index;
 
-    Color textColor = const Color(0xFF1B2E24);
+    Color textColor = AndalusianPalette.textPrimary(isDark);
     Color bgColor = Colors.transparent;
     BoxBorder? border;
     if (isMistake && revealed) {
       textColor = const Color(0xFFB71C1C);
       bgColor = const Color(0xFFFFEBEE);
     } else if (revealed) {
-      textColor = const Color(0xFF0B3D2E);
+      textColor = AndalusianPalette.heading(isDark);
     }
     if (isCurrent) {
       border = Border.all(color: const Color(0xFFC5A059), width: 1.5);
-      bgColor = const Color(0xFFFFF8E1);
+      bgColor = isDark ? AndalusianPalette.darkModal : const Color(0xFFFFF8E1);
     }
     if (isHinted) {
-      bgColor = const Color(0xFFFFF3E0);
+      bgColor = isDark ? AndalusianPalette.darkModal : const Color(0xFFFFF3E0);
     }
 
     return GestureDetector(
@@ -1236,7 +1715,10 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
             fontSize: 22,
             height: 1.6,
             fontWeight: isCurrent ? FontWeight.bold : FontWeight.w600,
-            color: revealed ? textColor : Colors.black26,
+            color: revealed
+                ? textColor
+                : AndalusianPalette.textSecondary(isDark)
+                    .withAlpha(isDark ? 120 : 90),
           ),
         ),
       ),
@@ -1244,41 +1726,45 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
   }
 
   Widget _buildMisbarCard() {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final question = _misbarQuestion!;
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: AndalusianPalette.card(isDark),
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFE5D4A3)),
+        border: Border.all(
+            color: isDark
+                ? AndalusianPalette.darkBorder
+                : const Color(0xFFE5D4A3)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text(
+          Text(
             'نمط مسبار: اختر الكلمة التالية',
             style: TextStyle(
               fontFamily: 'Amiri',
               fontSize: 18,
               fontWeight: FontWeight.bold,
-              color: Color(0xFF0B3D2E),
+              color: AndalusianPalette.heading(isDark),
             ),
             textAlign: TextAlign.center,
           ),
           const SizedBox(height: 6),
           Text(
             'التعرف الصوتي غير متاح حالياً. أكمل التسميع باختيار الكلمة الصحيحة — كل إجابة خاطئة تُسجل في «أخطائي».',
-            style: const TextStyle(fontSize: 12, color: Colors.black54),
+            style: TextStyle(fontSize: 12, color: AndalusianPalette.textSecondary(isDark)),
             textAlign: TextAlign.center,
           ),
           const SizedBox(height: 14),
           if (question.contextBefore.isNotEmpty)
             Text(
               question.contextBefore,
-              style: const TextStyle(
+              style: TextStyle(
                 fontFamily: 'Uthmani',
                 fontSize: 20,
-                color: Color(0xFF1B2E24),
+                color: AndalusianPalette.textPrimary(isDark),
               ),
               textAlign: TextAlign.center,
             ),
@@ -1293,8 +1779,10 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
   }
 
   Widget _buildMisbarOption(int index, MisbarOptionItem option) {
-    Color borderColor = const Color(0xFFE5D4A3);
-    Color bgColor = Colors.white;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    Color borderColor =
+        isDark ? AndalusianPalette.darkBorder : const Color(0xFFE5D4A3);
+    Color bgColor = AndalusianPalette.card(isDark);
     if (_selectedMisbarOptionIndex != null) {
       if (option.isCorrect) {
         borderColor = const Color(0xFF2E7D32);
@@ -1321,11 +1809,11 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
           child: Text(
             option.word,
-            style: const TextStyle(
+            style: TextStyle(
               fontFamily: 'Uthmani',
               fontSize: 20,
               fontWeight: FontWeight.w600,
-              color: Color(0xFF1B2E24),
+              color: AndalusianPalette.textPrimary(isDark),
             ),
             textAlign: TextAlign.center,
           ),
@@ -1443,8 +1931,8 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
                   ),
                   subtitle: Text(
                     result.spokenWord != null && result.spokenWord!.isNotEmpty
-                        ? 'قيل: "${result.spokenWord}" · سورة ${result.token.surahNumber} · الآية ${toArabicDigits(result.token.ayahNumber)}'
-                        : 'سورة ${result.token.surahNumber} · الآية ${toArabicDigits(result.token.ayahNumber)}',
+                        ? 'قيل: "${result.spokenWord}" · سورة ${toArabicDigits(result.token.surahNumber)} · الآية ${toArabicDigits(result.token.ayahNumber)}'
+                        : 'سورة ${toArabicDigits(result.token.surahNumber)} · الآية ${toArabicDigits(result.token.ayahNumber)}',
                   ),
                 ),
               ),

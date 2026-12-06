@@ -139,7 +139,7 @@ class _QuranAudioManagerScreenState
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content:
-                  Text('تم تنزيل سورة $surahNumber بنجاح للاستماع بدون إنترنت'),
+                  Text('تم تنزيل سورة ${toArabicDigits(surahNumber)} بنجاح للاستماع بدون إنترنت'),
               backgroundColor: const Color(0xFF0B3D2E),
               duration: const Duration(seconds: 2),
             ),
@@ -210,7 +210,7 @@ class _QuranAudioManagerScreenState
     }
 
     // 2) خيار WiFi فقط: إن لم يكن الاتصال الحالي WiFi، اسأل قبل
-    // استهلاك بيانات الجوال (المصحف كاملاً نحو 1.2 غيغابايت).
+    // استهلاك بيانات الجوال (المصحف كاملاً نحو ١.٢ غيغابايت).
     if (_wifiOnly) {
       final connectivity = await Connectivity().checkConnectivity();
       if (mounted && !connectivity.contains(ConnectivityResult.wifi)) {
@@ -221,7 +221,7 @@ class _QuranAudioManagerScreenState
             content: const Text(
               'خيار «التحميل على WiFi فقط» مفعّل، وأنت الآن لست على '
               'شبكة WiFi. تحميل السور قد يستهلك بيانات جوال كبيرة '
-              '(المصحف كاملاً نحو 1.2 غيغابايت).',
+              '(المصحف كاملاً نحو ١.٢ غيغابايت).',
             ),
             actions: [
               TextButton(
@@ -288,8 +288,8 @@ class _QuranAudioManagerScreenState
         SnackBar(
           content: Text(
             cancelled
-                ? 'أُلغي التحميل المجمّع بعد تنزيل $count سورة'
-                : 'اكتمل تنزيل $count سورة للاستماع بدون نت',
+                ? 'أُلغي التحميل المجمّع بعد تنزيل ${toArabicDigits(count)} سورة'
+                : 'اكتمل تنزيل ${toArabicDigits(count)} سورة للاستماع بدون نت',
           ),
           backgroundColor: const Color(0xFF0B3D2E),
         ),
@@ -458,7 +458,7 @@ class _QuranAudioManagerScreenState
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  'جاهزية التلاوة بدون نت: $downloadedCount من $totalSurahs سورة',
+                  'جاهزية التلاوة بدون نت: ${toArabicDigits(downloadedCount)} من ${toArabicDigits(totalSurahs)} سورة',
                   style: const TextStyle(
                     color: Colors.white,
                     fontSize: 16,
@@ -469,14 +469,31 @@ class _QuranAudioManagerScreenState
               ),
             ],
           ),
+          const SizedBox(height: 4),
+          const Row(
+            children: [
+              Icon(Icons.record_voice_over_rounded,
+                  color: Color(0xFFC5A059), size: 18),
+              SizedBox(width: 6),
+              Text(
+                'التلاوة بصوت مشاري راشد العفاسي',
+                style: TextStyle(
+                  color: Color(0xFFC5A059),
+                  fontSize: 14,
+                  fontWeight: FontWeight.bold,
+                  fontFamily: 'Amiri',
+                ),
+              ),
+            ],
+          ),
           const SizedBox(height: 8),
           Text(
-            'المساحة المستخدمة حالياً: ${_totalSizeMB.toStringAsFixed(1)} ميجابايت (سورة الفاتحة مدمجة جاهزة أوفلاين تلقائياً)',
+            'المساحة المستخدمة حالياً: ${convertWesternDigits(_totalSizeMB.toStringAsFixed(1))} ميجابايت (سورة الفاتحة مدمجة جاهزة أوفلاين تلقائياً)',
             style: const TextStyle(color: Color(0xFFE0E0E0), fontSize: 13),
           ),
           const SizedBox(height: 4),
           Text(
-            'تحميل المصحف كاملاً نحو ${(QuranAudioService.estimatedFullQuranSizeMB / 1024).toStringAsFixed(1)} غيغابايت (تقدير) — تأكد من المساحة والاتصال قبل التحميل المجمّع. السور غير المحمّلة تحتاج إنترنت للبث، أو النطق الآلي (ليس تلاوة) دون نت.',
+            'تحميل المصحف كاملاً نحو ${convertWesternDigits((QuranAudioService.estimatedFullQuranSizeMB / 1024).toStringAsFixed(1))} غيغابايت (تقدير) — تأكد من المساحة والاتصال قبل التحميل المجمّع. السور غير المحمّلة تحتاج إنترنت للبث، أو النطق الآلي (ليس تلاوة) دون نت.',
             style: const TextStyle(color: Color(0xFFE0E0E0), fontSize: 12),
           ),
           const SizedBox(height: 8),
@@ -511,7 +528,7 @@ class _QuranAudioManagerScreenState
                 ),
                 const SizedBox(width: 8),
                 Text(
-                  '$_batchDone من $_batchTotal سورة',
+                  '${toArabicDigits(_batchDone)} من ${toArabicDigits(_batchTotal)} سورة',
                   style: const TextStyle(color: Colors.white, fontSize: 12),
                 ),
                 TextButton.icon(
@@ -557,7 +574,7 @@ class _QuranAudioManagerScreenState
                 ),
                 icon: const Icon(Icons.cloud_download, size: 18),
                 label: const Text(
-                  'تحميل المصحف كاملاً (114 سورة)',
+                  'تحميل المصحف كاملاً (١١٤ سورة)',
                   style: TextStyle(fontSize: 12),
                 ),
                 onPressed: _isBatchDownloading
@@ -658,7 +675,7 @@ class _QuranAudioManagerScreenState
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    'جاري التنزيل: ${(progress * 100).toStringAsFixed(0)}%',
+                    'جاري التنزيل: ${toArabicDigits((progress * 100).toInt())}٪',
                     style: const TextStyle(fontSize: 11, color: Color(0xFF0B3D2E)),
                   ),
                 ],
@@ -668,7 +685,7 @@ class _QuranAudioManagerScreenState
                     ? (isAlFatiha ? 'مدمجة في التطبيق (أوفلاين دائم)' : 'محملة محلياً (جاهزة أوفلاين ✓)')
                     : _ttsSurah == surah.number
                         ? 'يُنطق آلياً الآن — آية ${toArabicDigits(_ttsAyahIndex + 1)} من ${toArabicDigits(surah.ayahs.length)} (نطق آلي وليس تلاوة)'
-                        : '${surah.ayahs.length} آية • تحتاج نت للبث — حمّلها للأوفلاين أو استمع بالنطق الآلي',
+                        : '${toArabicDigits(surah.ayahs.length)} آية • تلاوة مشاري راشد العفاسي — تحتاج نت للبث، حمّلها للأوفلاين أو استمع بالنطق الآلي',
                 style: TextStyle(
                   fontSize: 12,
                   color: isDownloaded ? const Color(0xFF0B3D2E) : Colors.grey[600],
@@ -715,7 +732,7 @@ class _QuranAudioManagerScreenState
                 onPressed: () => _playTtsSurah(surah),
               ),
               IconButton(
-                tooltip: 'تنزيل للاستماع بدون نت',
+                tooltip: 'تنزيل تلاوة مشاري راشد العفاسي للاستماع بدون نت',
                 icon: const Icon(Icons.download, color: Color(0xFF0B3D2E)),
                 onPressed: () => _downloadSingleSurah(surah.number),
               ),

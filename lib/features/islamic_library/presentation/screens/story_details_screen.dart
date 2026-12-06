@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 
+import '../../../../app/theme/app_theme.dart';
+import 'package:miqat/features/quran/domain/quran_text.dart';
 import '../../../../core/services/app_audio_service.dart';
 import '../../domain/islamic_content.dart';
 
@@ -254,9 +256,11 @@ class _StoryDetailsScreenState extends State<StoryDetailsScreen> {
     if (!mounted) return;
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) {
+        final isDark = Theme.of(ctx).brightness == Brightness.dark;
+        return AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Row(
+        title: Row(
           children: [
             Icon(Icons.record_voice_over_rounded, color: Color(0xFFC5A059)),
             SizedBox(width: 8),
@@ -267,13 +271,13 @@ class _StoryDetailsScreenState extends State<StoryDetailsScreen> {
                   fontFamily: 'Amiri',
                   fontWeight: FontWeight.bold,
                   fontSize: 18,
-                  color: Color(0xFF0B3D2E),
+                  color: AndalusianPalette.heading(isDark),
                 ),
               ),
             ),
           ],
         ),
-        content: const Column(
+        content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -284,20 +288,26 @@ class _StoryDetailsScreenState extends State<StoryDetailsScreen> {
               '2. اختر «إمكانية الوصول» أو «النظام واللغة»\n'
               '3. ادخل إلى «ضبط تحويل النص إلى كلام» (Text-to-Speech)\n'
               '4. قم بتنزيل أو اختيار محرك الصوت العربي (Google TTS - العربية).',
-              style: TextStyle(fontSize: 13, height: 1.6, color: Colors.black87),
+              style: TextStyle(
+                  fontSize: 13,
+                  height: 1.6,
+                  color: AndalusianPalette.textPrimary(isDark)),
             ),
           ],
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text(
+            child: Text(
               'حسناً فهمت',
-              style: TextStyle(color: Color(0xFF0B3D2E), fontWeight: FontWeight.bold),
+              style: TextStyle(
+                  color: AndalusianPalette.heading(isDark),
+                  fontWeight: FontWeight.bold),
             ),
           ),
         ],
-      ),
+        );
+      },
     );
 
     ScaffoldMessenger.of(context).showSnackBar(
@@ -393,8 +403,10 @@ class _StoryDetailsScreenState extends State<StoryDetailsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Scaffold(
-      backgroundColor: const Color(0xFFFBF8F1),
+      backgroundColor:
+          isDark ? AndalusianPalette.darkBg : const Color(0xFFFBF8F1),
       appBar: AppBar(
         title: Text(
           widget.story.category.arabicLabel,
@@ -462,7 +474,7 @@ class _StoryDetailsScreenState extends State<StoryDetailsScreen> {
               Container(
                 padding: const EdgeInsets.all(18),
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  color: AndalusianPalette.card(isDark),
                   borderRadius: BorderRadius.circular(16),
                   border: Border.all(color: const Color(0xFFC5A059), width: 1.5),
                   boxShadow: const [
@@ -478,16 +490,18 @@ class _StoryDetailsScreenState extends State<StoryDetailsScreen> {
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
                       decoration: BoxDecoration(
-                        color: const Color(0xFF0B3D2E).withAlpha(15),
+                        color: AndalusianPalette.heading(isDark).withAlpha(15),
                         borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: const Color(0xFF0B3D2E).withAlpha(40)),
+                        border: Border.all(
+                            color: AndalusianPalette.heading(isDark)
+                                .withAlpha(40)),
                       ),
                       child: Text(
                         widget.story.category.arabicLabel,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.bold,
-                          color: Color(0xFF0B3D2E),
+                          color: AndalusianPalette.heading(isDark),
                         ),
                       ),
                     ),
@@ -495,11 +509,11 @@ class _StoryDetailsScreenState extends State<StoryDetailsScreen> {
                     Text(
                       widget.story.title,
                       textAlign: TextAlign.center,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontFamily: 'Amiri',
                         fontSize: 22,
                         fontWeight: FontWeight.bold,
-                        color: Color(0xFF0B3D2E),
+                        color: AndalusianPalette.heading(isDark),
                         height: 1.5,
                       ),
                     ),
@@ -508,13 +522,19 @@ class _StoryDetailsScreenState extends State<StoryDetailsScreen> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          const Icon(Icons.bookmark_outline, size: 14, color: Color(0xFF8C6D37)),
+                          Icon(Icons.bookmark_outline,
+                              size: 14,
+                              color: isDark
+                                  ? AndalusianPalette.darkAccentGold
+                                  : const Color(0xFF8C6D37)),
                           const SizedBox(width: 4),
                           Text(
                             widget.story.author!,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 13,
-                              color: Color(0xFF8C6D37),
+                              color: isDark
+                                  ? AndalusianPalette.darkAccentGold
+                                  : const Color(0xFF8C6D37),
                               fontWeight: FontWeight.w600,
                             ),
                           ),
@@ -531,9 +551,15 @@ class _StoryDetailsScreenState extends State<StoryDetailsScreen> {
               Container(
                 padding: const EdgeInsets.all(20),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFFDFBF7),
+                  color: isDark
+                      ? AndalusianPalette.darkSurface
+                      : const Color(0xFFFDFBF7),
                   borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: const Color(0xFFE5D4A3), width: 1.2),
+                  border: Border.all(
+                      color: isDark
+                          ? AndalusianPalette.darkBorder
+                          : const Color(0xFFE5D4A3),
+                      width: 1.2),
                   boxShadow: const [
                     BoxShadow(
                       color: Color(0x08000000),
@@ -549,7 +575,7 @@ class _StoryDetailsScreenState extends State<StoryDetailsScreen> {
                     fontFamily: 'Amiri',
                     fontSize: _fontSize,
                     height: 2.2,
-                    color: const Color(0xFF1B2E24),
+                    color: AndalusianPalette.textPrimary(isDark),
                   ),
                 ),
               ),
@@ -563,12 +589,13 @@ class _StoryDetailsScreenState extends State<StoryDetailsScreen> {
   }
 
   Widget _buildAudioBar() {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final percent = (_ttsProgress * 100).toInt();
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       decoration: BoxDecoration(
-        color: const Color(0xFF0B3D2E),
+        color: isDark ? AndalusianPalette.darkSurface : const Color(0xFF0B3D2E),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withAlpha(40),
@@ -635,7 +662,7 @@ class _StoryDetailsScreenState extends State<StoryDetailsScreen> {
                           ),
                           const SizedBox(width: 6),
                           Text(
-                            '$percent%',
+                            '${toArabicDigits(percent)}٪',
                             style: const TextStyle(
                               color: Color(0xFFC5A059),
                               fontSize: 12,
@@ -671,7 +698,7 @@ class _StoryDetailsScreenState extends State<StoryDetailsScreen> {
                       border: Border.all(color: const Color(0xFFC5A059).withAlpha(120)),
                     ),
                     child: Text(
-                      '${_speechRate}x',
+                      convertWesternDigits('${_speechRate}x'),
                       style: const TextStyle(
                         color: Color(0xFFC5A059),
                         fontSize: 11,
@@ -680,9 +707,9 @@ class _StoryDetailsScreenState extends State<StoryDetailsScreen> {
                     ),
                   ),
                   itemBuilder: (context) => const [
-                    PopupMenuItem(value: 0.35, child: Text('0.35x - هادئ جداً')),
-                    PopupMenuItem(value: 0.45, child: Text('0.45x - معتدل (افتراضي)')),
-                    PopupMenuItem(value: 0.55, child: Text('0.55x - سريع')),
+                    PopupMenuItem(value: 0.35, child: Text('٠.٣٥x - هادئ جداً')),
+                    PopupMenuItem(value: 0.45, child: Text('٠.٤٥x - معتدل (افتراضي)')),
+                    PopupMenuItem(value: 0.55, child: Text('٠.٥٥x - سريع')),
                   ],
                 ),
               ],

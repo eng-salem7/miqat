@@ -93,3 +93,15 @@ const List<String> _arabicDigits = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '�
 
 String toArabicDigits(int number) =>
     number.toString().split('').map((c) => _arabicDigits[int.parse(c)]).join();
+
+/// علامة نهاية الآية في المصحف: ۝ يليها رقم الآية بالأرقام المشرقية
+/// (مثال: ۝١). تُستخدم موحّدة في كل مواضع عرض الآيات بدل ﴿١﴾.
+String ayahEndMarker(int ayahNumberInSurah) =>
+    '۝${toArabicDigits(ayahNumberInSurah)}';
+
+/// يحوّل الأرقام الغربية (0-9) داخل نص إلى أرقام عربية مشرقية،
+/// ويترك بقية النص كما هو (للنسب والأحجام المنسّقة بـ toStringAsFixed).
+String convertWesternDigits(String text) => text.split('').map((c) {
+      final d = int.tryParse(c);
+      return d == null ? c : _arabicDigits[d];
+    }).join();

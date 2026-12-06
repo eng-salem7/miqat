@@ -1214,7 +1214,7 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                                         ],
                                       ),
                                       child: Text(
-                                        '${ayah.text} ﴿${toArabicDigits(ayah.numberInSurah)}﴾',
+                                        '${ayah.text} ${ayahEndMarker(ayah.numberInSurah)}',
                                         textAlign: TextAlign.center,
                                         style: const TextStyle(
                                           fontFamily: 'Uthmani',
@@ -1275,7 +1275,7 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                                             onPressed: () {
                                               if (tafsirText.isNotEmpty) {
                                                 Clipboard.setData(ClipboardData(
-                                                  text: 'سورة ${surah.name} - الآية ${ayah.numberInSurah}:\n"${ayah.text}"\n\nالتفسير الميسر:\n$tafsirText',
+                                                  text: 'سورة ${surah.name} - الآية ${toArabicDigits(ayah.numberInSurah)}:\n"${ayah.text}"\n\nالتفسير الميسر:\n$tafsirText',
                                                 ));
                                                 ScaffoldMessenger.of(context).showSnackBar(
                                                   const SnackBar(
@@ -1462,7 +1462,7 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                               border: Border.all(color: const Color(0xFFE5D4A3)),
                             ),
                             child: Text(
-                              '${ayah.text} ﴿${toArabicDigits(ayah.numberInSurah)}﴾',
+                              '${ayah.text} ${ayahEndMarker(ayah.numberInSurah)}',
                               textAlign: TextAlign.center,
                               style: const TextStyle(
                                 fontFamily: 'Uthmani',
@@ -1618,7 +1618,7 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                     border: Border.all(color: const Color(0xFFE5D4A3)),
                   ),
                   child: Text(
-                    '${ayah.text} ﴿${toArabicDigits(ayah.numberInSurah)}﴾',
+                    '${ayah.text} ${ayahEndMarker(ayah.numberInSurah)}',
                     textAlign: TextAlign.justify,
                     maxLines: 3,
                     overflow: TextOverflow.ellipsis,
@@ -1759,7 +1759,7 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                   onTap: () {
                     Navigator.pop(ctx);
                     Clipboard.setData(ClipboardData(
-                      text: '${ayah.text} ﴿${toArabicDigits(ayah.numberInSurah)}﴾',
+                      text: '${ayah.text} ${ayahEndMarker(ayah.numberInSurah)}',
                     ));
                     ScaffoldMessenger.of(context).showSnackBar(
                       const SnackBar(content: Text('تم نسخ الآية الكريمة')),
@@ -2279,7 +2279,7 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    '${question.surah.name} • الآية ﴿${toArabicDigits(question.ayah.numberInSurah)}﴾',
+                    '${question.surah.name} • الآية ${ayahEndMarker(question.ayah.numberInSurah)}',
                     style: TextStyle(
                       fontFamily: 'Amiri',
                       fontWeight: FontWeight.bold,
@@ -2713,15 +2713,34 @@ class _MushafPageFrame extends StatelessWidget {
     );
   }
 
+  /// تذييل الصفحة: رقم الصفحة بالأرقام المشرقية داخل إطار
+  /// مزخرف ذهبي مزدوج (حدّ خارجي وحدّ داخلي) على طراز المصحف.
   Widget _buildBottomFooter(int page, Color juzCol) {
     return Center(
-      child: Text(
-        '﴿ ${toArabicDigits(page)} ﴾',
-        style: TextStyle(
-          fontFamily: 'Uthmani',
-          fontSize: 15,
-          fontWeight: FontWeight.bold,
-          color: juzCol,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 3),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: const Color(0xFFC5A059), width: 1.6),
+        ),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(7),
+            border: Border.all(
+              color: const Color(0xFFC5A059).withAlpha(140),
+              width: 1,
+            ),
+          ),
+          child: Text(
+            toArabicDigits(page),
+            style: TextStyle(
+              fontFamily: 'Uthmani',
+              fontSize: 15,
+              fontWeight: FontWeight.bold,
+              color: juzCol,
+            ),
+          ),
         ),
       ),
     );
@@ -2995,7 +3014,7 @@ class _PageContent extends ConsumerWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 2),
       child: Text(
-        ' ﴿${toArabicDigits(ayah.numberInSurah)}﴾ ',
+        ' ${ayahEndMarker(ayah.numberInSurah)} ',
         textDirection: TextDirection.rtl,
         style: TextStyle(
           fontFamily: 'Uthmani',
@@ -3057,7 +3076,7 @@ class _PageContent extends ConsumerWidget {
     return TextSpan(
       children: [
         TextSpan(
-          text: '﴿${toArabicDigits(ayah.numberInSurah)}﴾ ',
+          text: '${ayahEndMarker(ayah.numberInSurah)} ',
           style: TextStyle(
             fontFamily: 'Uthmani',
             fontSize: 20,

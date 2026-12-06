@@ -404,7 +404,7 @@ class _VoiceSearchBottomSheetState extends State<VoiceSearchBottomSheet>
                           child: ListTile(
                             contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
                             title: Text(
-                              '${ayah.text} ﴿${toArabicDigits(ayah.numberInSurah)}﴾',
+                              '${ayah.text} ${ayahEndMarker(ayah.numberInSurah)}',
                               style: const TextStyle(
                                 fontFamily: 'Uthmani',
                                 fontSize: 16,

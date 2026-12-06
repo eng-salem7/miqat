@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../app/theme/app_theme.dart';
+import 'package:miqat/features/quran/domain/quran_text.dart';
+
 import '../../data/hadith_service.dart';
 import '../../data/islamic_content_service.dart';
 import '../../data/names_of_allah_service.dart';
@@ -48,6 +51,7 @@ class _IslamicLibraryScreenState extends ConsumerState<IslamicLibraryScreen>
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Scaffold(
       appBar: AppBar(
         title: const Text(
@@ -57,8 +61,13 @@ class _IslamicLibraryScreenState extends ConsumerState<IslamicLibraryScreen>
         bottom: TabBar(
           controller: _tabController,
           isScrollable: false,
-          labelColor: const Color(0xFF0B3D2E),
-          indicatorColor: const Color(0xFF0B3D2E),
+          labelColor: isDark
+              ? AndalusianPalette.darkAccentGold
+              : const Color(0xFF0B3D2E),
+          unselectedLabelColor: AndalusianPalette.textSecondary(isDark),
+          indicatorColor: isDark
+              ? AndalusianPalette.darkAccentGold
+              : const Color(0xFF0B3D2E),
           indicatorWeight: 3,
           labelStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
           tabs: const [
@@ -78,7 +87,8 @@ class _IslamicLibraryScreenState extends ConsumerState<IslamicLibraryScreen>
               controller: _searchController,
               decoration: InputDecoration(
                 hintText: 'ابحث في محتوى المكتبة...',
-                prefixIcon: const Icon(Icons.search, color: Color(0xFF0B3D2E)),
+                prefixIcon: Icon(Icons.search,
+                    color: AndalusianPalette.heading(isDark)),
                 suffixIcon: _searchQuery.isNotEmpty
                     ? IconButton(
                         icon: const Icon(Icons.clear),
@@ -89,7 +99,7 @@ class _IslamicLibraryScreenState extends ConsumerState<IslamicLibraryScreen>
                       )
                     : null,
                 filled: true,
-                fillColor: Colors.white,
+                fillColor: AndalusianPalette.card(isDark),
                 contentPadding: const EdgeInsets.symmetric(horizontal: 16),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
@@ -176,6 +186,7 @@ class _ProphetCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Card(
       elevation: 2,
       shape: RoundedRectangleBorder(
@@ -204,7 +215,7 @@ class _ProphetCard extends StatelessWidget {
                     foregroundColor: const Color(0xFFC5A059),
                     radius: 18,
                     child: Text(
-                      '${prophet.order}',
+                      toArabicDigits(prophet.order),
                       style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
                     ),
                   ),
@@ -215,21 +226,21 @@ class _ProphetCard extends StatelessWidget {
                       children: [
                         Text(
                           prophet.nameAr,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontFamily: 'Amiri',
                             fontSize: 19,
                             fontWeight: FontWeight.bold,
-                            color: Color(0xFF0B3D2E),
+                            color: AndalusianPalette.heading(isDark),
                           ),
                         ),
                         Text(
                           prophet.nameEn,
-                          style: const TextStyle(fontSize: 12, color: Color(0xFF8C6D37)),
+                          style: TextStyle(fontSize: 12, color: isDark ? AndalusianPalette.darkAccentGold : const Color(0xFF8C6D37)),
                         ),
                       ],
                     ),
                   ),
-                  const Icon(Icons.arrow_forward_ios, size: 14, color: Color(0xFF0B3D2E)),
+                  Icon(Icons.arrow_forward_ios, size: 14, color: AndalusianPalette.heading(isDark)),
                 ],
               ),
               const SizedBox(height: 10),
@@ -237,7 +248,7 @@ class _ProphetCard extends StatelessWidget {
                 prophet.summaryAr,
                 maxLines: 3,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 13, height: 1.6, color: Colors.black87),
+                style: TextStyle(fontSize: 13, height: 1.6, color: AndalusianPalette.textPrimary(isDark)),
               ),
               const SizedBox(height: 8),
               Row(
@@ -245,11 +256,14 @@ class _ProphetCard extends StatelessWidget {
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF0B3D2E).withAlpha(15),
+                      color: AndalusianPalette.heading(isDark).withAlpha(15),
                       borderRadius: BorderRadius.circular(8),
                     ),
-                    child: const Text('قراءة مفصلة + قصة ميسرة للأطفال',
-                        style: TextStyle(fontSize: 10, color: Color(0xFF0B3D2E), fontWeight: FontWeight.bold)),
+                    child: Text('قراءة مفصلة + قصة ميسرة للأطفال',
+                        style: TextStyle(
+                            fontSize: 10,
+                            color: AndalusianPalette.heading(isDark),
+                            fontWeight: FontWeight.bold)),
                   ),
                 ],
               ),
@@ -312,17 +326,18 @@ class _SectionHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Row(
       children: [
-        Icon(icon, size: 20, color: const Color(0xFF0B3D2E)),
+        Icon(icon, size: 20, color: AndalusianPalette.heading(isDark)),
         const SizedBox(width: 8),
         Text(
           title,
-          style: const TextStyle(
+          style: TextStyle(
             fontFamily: 'Amiri',
             fontSize: 18,
             fontWeight: FontWeight.bold,
-            color: Color(0xFF0B3D2E),
+            color: AndalusianPalette.heading(isDark),
           ),
         ),
       ],
@@ -337,6 +352,7 @@ class _HadithCollectionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
       elevation: 2,
@@ -356,11 +372,11 @@ class _HadithCollectionCard extends StatelessWidget {
         ),
         title: Text(
           info.title,
-          style: const TextStyle(
+          style: TextStyle(
             fontFamily: 'Amiri',
             fontSize: 18,
             fontWeight: FontWeight.bold,
-            color: Color(0xFF0B3D2E),
+            color: AndalusianPalette.heading(isDark),
           ),
         ),
         subtitle: Column(
@@ -368,19 +384,19 @@ class _HadithCollectionCard extends StatelessWidget {
           children: [
             const SizedBox(height: 2),
             Text(
-              '${info.author} • ${info.count} حديثاً',
-              style: const TextStyle(fontSize: 12, color: Color(0xFF8C6D37), fontWeight: FontWeight.bold),
+              '${info.author} • ${toArabicDigits(info.count)} حديثاً',
+              style: TextStyle(fontSize: 12, color: isDark ? AndalusianPalette.darkAccentGold : const Color(0xFF8C6D37), fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 4),
             Text(
               info.description,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 12, color: Colors.black87),
+              style: TextStyle(fontSize: 12, color: AndalusianPalette.textPrimary(isDark)),
             ),
           ],
         ),
-        trailing: const Icon(Icons.arrow_forward_ios, size: 14, color: Color(0xFF0B3D2E)),
+        trailing: Icon(Icons.arrow_forward_ios, size: 14, color: AndalusianPalette.heading(isDark)),
         onTap: () {
           Navigator.push(
             context,
@@ -458,6 +474,7 @@ class _NamesOfAllahTab extends StatelessWidget {
                 ),
                 itemCount: filtered.length,
                 itemBuilder: (context, index) {
+                  final isDark = Theme.of(context).brightness == Brightness.dark;
                   final item = filtered[index];
                   return InkWell(
                     onTap: () {
@@ -471,7 +488,7 @@ class _NamesOfAllahTab extends StatelessWidget {
                     borderRadius: BorderRadius.circular(14),
                     child: Container(
                       decoration: BoxDecoration(
-                        color: Colors.white,
+                        color: AndalusianPalette.card(isDark),
                         borderRadius: BorderRadius.circular(14),
                         border: Border.all(
                           color: const Color(0xFFC5A059).withAlpha(100),
@@ -491,17 +508,17 @@ class _NamesOfAllahTab extends StatelessWidget {
                           Text(
                             item.name,
                             textAlign: TextAlign.center,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontFamily: 'Amiri',
                               fontSize: 18,
                               fontWeight: FontWeight.bold,
-                              color: Color(0xFF0B3D2E),
+                              color: AndalusianPalette.heading(isDark),
                             ),
                           ),
                           const SizedBox(height: 4),
                           Text(
                             item.transliteration,
-                            style: const TextStyle(fontSize: 10, color: Color(0xFF8C6D37)),
+                            style: TextStyle(fontSize: 10, color: isDark ? AndalusianPalette.darkAccentGold : const Color(0xFF8C6D37)),
                           ),
                         ],
                       ),
@@ -529,6 +546,7 @@ class _ContentListView extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final asyncList = ref.watch(islamicContentListProvider(category));
 
     return asyncList.when(
@@ -565,7 +583,7 @@ class _ContentListView extends ConsumerWidget {
           return Center(
             child: Text(
               searchQuery.isEmpty ? 'لا يوجد محتوى متوفر حالياً' : 'لا توجد نتائج مطابقة',
-              style: const TextStyle(fontSize: 16, color: Colors.grey),
+              style: TextStyle(fontSize: 16, color: AndalusianPalette.textSecondary(isDark)),
             ),
           );
         }
@@ -591,6 +609,7 @@ class _StoryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final hasAudio = item.audioUrl != null && item.audioUrl!.isNotEmpty;
 
     return Card(
@@ -619,23 +638,23 @@ class _StoryCard extends StatelessWidget {
                   Container(
                     padding: const EdgeInsets.all(8),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF0B3D2E).withAlpha(20),
+                      color: AndalusianPalette.heading(isDark).withAlpha(20),
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: Icon(
                       hasAudio ? Icons.headphones_rounded : Icons.auto_stories,
-                      color: const Color(0xFF0B3D2E),
+                      color: AndalusianPalette.heading(isDark),
                     ),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Text(
                       item.title,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontFamily: 'Amiri',
                         fontSize: 18,
                         fontWeight: FontWeight.bold,
-                        color: Color(0xFF0B3D2E),
+                        color: AndalusianPalette.heading(isDark),
                       ),
                     ),
                   ),
@@ -648,17 +667,17 @@ class _StoryCard extends StatelessWidget {
                         borderRadius: BorderRadius.circular(12),
                         border: Border.all(color: const Color(0xFFC5A059)),
                       ),
-                      child: const Row(
+                      child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(Icons.volume_up_rounded, size: 12, color: Color(0xFF8C6D37)),
+                          Icon(Icons.volume_up_rounded, size: 12, color: isDark ? AndalusianPalette.darkAccentGold : const Color(0xFF8C6D37)),
                           SizedBox(width: 3),
                           Text(
                             'صوتي',
                             style: TextStyle(
                               fontSize: 10,
                               fontWeight: FontWeight.bold,
-                              color: Color(0xFF8C6D37),
+                              color: isDark ? AndalusianPalette.darkAccentGold : const Color(0xFF8C6D37),
                             ),
                           ),
                         ],
@@ -671,10 +690,10 @@ class _StoryCard extends StatelessWidget {
                 item.contentBody,
                 maxLines: 3,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 14,
                   height: 1.6,
-                  color: Colors.black87,
+                  color: AndalusianPalette.textPrimary(isDark),
                 ),
               ),
               const SizedBox(height: 12),
@@ -685,15 +704,15 @@ class _StoryCard extends StatelessWidget {
                     Expanded(
                       child: Text(
                         item.author!,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 12,
-                          color: Color(0xFF8C6D37),
+                          color: isDark ? AndalusianPalette.darkAccentGold : const Color(0xFF8C6D37),
                           fontWeight: FontWeight.w600,
                         ),
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
-                  const Row(
+                  Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
@@ -701,11 +720,11 @@ class _StoryCard extends StatelessWidget {
                         style: TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.bold,
-                          color: Color(0xFF0B3D2E),
+                          color: AndalusianPalette.heading(isDark),
                         ),
                       ),
                       SizedBox(width: 4),
-                      Icon(Icons.arrow_forward_ios, size: 12, color: Color(0xFF0B3D2E)),
+                      Icon(Icons.arrow_forward_ios, size: 12, color: AndalusianPalette.heading(isDark)),
                     ],
                   ),
                 ],

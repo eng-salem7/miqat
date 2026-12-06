@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../../app/theme/app_theme.dart';
+import 'package:miqat/features/quran/domain/quran_text.dart';
 import '../../data/hadith_service.dart';
 import '../../domain/hadith_models.dart';
 
@@ -104,7 +106,7 @@ class _HadithReaderScreenState extends State<HadithReaderScreen> {
                   ),
                 ),
                 Text(
-                  '${widget.collectionInfo.author} • ${_collection!.hadiths.length} حديثاً',
+                  '${widget.collectionInfo.author} • ${toArabicDigits(_collection!.hadiths.length)} حديثاً',
                   style: const TextStyle(color: Color(0xFFE0E0E0), fontSize: 12),
                 ),
               ],
@@ -116,14 +118,15 @@ class _HadithReaderScreenState extends State<HadithReaderScreen> {
   }
 
   Widget _buildSearchBar() {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
       child: TextField(
         decoration: InputDecoration(
           hintText: 'ابحث في نصوص الأحاديث الشريفة...',
-          prefixIcon: const Icon(Icons.search, color: Color(0xFF0B3D2E)),
+          prefixIcon: Icon(Icons.search, color: AndalusianPalette.heading(isDark)),
           filled: true,
-          fillColor: Colors.white,
+          fillColor: AndalusianPalette.card(isDark),
           border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(12),
             borderSide: BorderSide(color: const Color(0xFFC5A059).withAlpha(100)),
@@ -180,6 +183,7 @@ class _HadithReaderScreenState extends State<HadithReaderScreen> {
   }
 
   Widget _buildHadithList() {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final filtered = _collection!.hadiths.where((h) {
       if (_selectedChapterId != null && h.chapterId != _selectedChapterId) {
         return false;
@@ -195,7 +199,7 @@ class _HadithReaderScreenState extends State<HadithReaderScreen> {
       return Center(
         child: Text(
           _searchQuery.isNotEmpty ? 'لا توجد نتائج مطابقة لبحثك' : 'لا توجد أحاديث في هذا الباب',
-          style: const TextStyle(color: Colors.grey, fontSize: 16),
+          style: TextStyle(color: AndalusianPalette.textSecondary(isDark), fontSize: 16),
         ),
       );
     }
@@ -212,6 +216,7 @@ class _HadithReaderScreenState extends State<HadithReaderScreen> {
   }
 
   Widget _buildHadithCard(HadithItem hadith) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     // Lookup chapter name if available
     final chapter = _collection!.chapters.firstWhere(
       (c) => c.id == hadith.chapterId,
@@ -239,7 +244,7 @@ class _HadithReaderScreenState extends State<HadithReaderScreen> {
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: Text(
-                    'الحديث ${hadith.idInBook > 0 ? hadith.idInBook : hadith.id}',
+                    'الحديث ${toArabicDigits(hadith.idInBook > 0 ? hadith.idInBook : hadith.id)}',
                     style: const TextStyle(
                       color: Color(0xFFC5A059),
                       fontWeight: FontWeight.bold,
@@ -252,9 +257,9 @@ class _HadithReaderScreenState extends State<HadithReaderScreen> {
                   Expanded(
                     child: Text(
                       chapter.arabic,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontFamily: 'Amiri',
-                        color: Color(0xFF8C6D37),
+                        color: isDark ? AndalusianPalette.darkAccentGold : const Color(0xFF8C6D37),
                         fontWeight: FontWeight.bold,
                         fontSize: 13,
                       ),
@@ -264,7 +269,7 @@ class _HadithReaderScreenState extends State<HadithReaderScreen> {
                   ),
                 IconButton(
                   tooltip: 'نسخ الحديث الشريف',
-                  icon: const Icon(Icons.copy_rounded, size: 18, color: Color(0xFF8C6D37)),
+                  icon: Icon(Icons.copy_rounded, size: 18, color: isDark ? AndalusianPalette.darkAccentGold : const Color(0xFF8C6D37)),
                   onPressed: () {
                     Clipboard.setData(ClipboardData(text: hadith.arabic));
                     ScaffoldMessenger.of(context).showSnackBar(
@@ -284,7 +289,7 @@ class _HadithReaderScreenState extends State<HadithReaderScreen> {
                 fontFamily: 'Amiri',
                 fontSize: _fontSize,
                 height: 2.1,
-                color: const Color(0xFF1B2E24),
+                color: AndalusianPalette.textPrimary(isDark),
               ),
             ),
           ],

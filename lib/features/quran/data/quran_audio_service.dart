@@ -7,11 +7,21 @@ import 'package:just_audio_background/just_audio_background.dart';
 
 import '../../../core/services/audio_download_service.dart';
 import '../domain/quran_models.dart';
+import '../domain/quran_text.dart';
 
 /// Comprehensive Audio Service for Quran Recitation with Smart Playback & Dio Downloading.
+///
+/// مصدر التلاوة الوحيد في التطبيق هو الشيخ مشاري راشد العفاسي:
+/// الآيات من EveryAyah (Alafasy_128kbps)، والسور الكاملة من
+/// Mp3Quran (afs)، والبديل عند التعذّر من AlQuranCloud
+/// (ar.alafasy) — كلها تلاوة العفاسي نفسها، وكل وسوم الصوت
+/// (MediaItem) تحمل اسمه عبر [reciterName].
 class QuranAudioService {
   QuranAudioService._();
   static final QuranAudioService instance = QuranAudioService._();
+
+  /// اسم القارئ الوحيد في التطبيق — يُستخدم في كل وسوم الصوت.
+  static const String reciterName = 'مشاري راشد العفاسي';
 
   static const String everyAyahBaseUrl =
       'https://everyayah.com/data/Alafasy_128kbps/';
@@ -53,6 +63,20 @@ class QuranAudioService {
   /// Constructs the Surah-level MP3 streaming URL from Mp3Quran.
   static String getSurahAudioUrl(int surahNumber) {
     return '$mp3QuranBaseUrl${formatSurahKey(surahNumber)}.mp3';
+  }
+
+  /// رابط بديل لسورة كاملة من AlQuranCloud (نفس تلاوة العفاسي،
+  /// ar.alafasy): يُستخدم تلقائياً عند تعذّر المصدر الأساسي
+  /// (Mp3Quran) في التنزيل.
+  static String getSurahAudioFallbackUrl(int surahNumber) {
+    return 'https://cdn.islamic.network/quran/audio-surah/128/ar.alafasy/$surahNumber.mp3';
+  }
+
+  /// رابط آية من AlQuranCloud (تلاوة العفاسي ar.alafasy) برقم
+  /// الآية العام في المصحف (1–6236): بديل عند تعذّر مصدر
+  /// EveryAyah في التنزيل.
+  static String getAlQuranCloudAyahUrl(int globalAyahNumber) {
+    return '$alQuranCloudBaseUrl$globalAyahNumber.mp3';
   }
 
   /// Checks if an Ayah is available offline (bundled or downloaded).
@@ -102,7 +126,7 @@ class QuranAudioService {
     final mediaItem = MediaItem(
       id: 'ayah_${ayah.number}',
       title: 'آية ${ayah.numberInSurah}',
-      artist: 'مشاري راشد العفاسي',
+      artist: reciterName,
       album: 'القرآن الكريم',
     );
 
@@ -122,7 +146,7 @@ class QuranAudioService {
       fileName: '$key.mp3',
       mediaId: 'ayah_${ayah.number}',
       title: 'آية ${ayah.numberInSurah}',
-      artist: 'مشاري راشد العفاسي',
+      artist: reciterName,
       customTag: mediaItem,
     );
   }
@@ -144,7 +168,7 @@ class QuranAudioService {
                   tag: MediaItem(
                     id: 'surah_1_ayah_$a',
                     title: 'سورة الفاتحة - آية $a',
-                    artist: 'مشاري راشد العفاسي',
+                    artist: reciterName,
                     album: 'سورة الفاتحة',
                   ),
                 ))
@@ -158,11 +182,11 @@ class QuranAudioService {
       fileName: '$key.mp3',
       mediaId: 'surah_$surahNumber',
       title: displayName,
-      artist: 'مشاري راشد العفاسي',
+      artist: reciterName,
       customTag: MediaItem(
         id: 'surah_$surahNumber',
         title: displayName,
-        artist: 'مشاري راشد العفاسي',
+        artist: reciterName,
         album: 'القرآن الكريم',
       ),
     );
@@ -182,30 +206,47 @@ class QuranAudioService {
 
       final exists = await AudioDownloadService.instance.isDownloaded('ayahs', fileName);
       if (exists) {
-        onProgress((i + 1) / ayahs.length, 'آية ${ayah.numberInSurah} جاهزة محلياً');
+        onProgress((i + 1) / ayahs.length, 'آية ${toArabicDigits(ayah.numberInSurah)} جاهزة محلياً');
         continue;
       }
 
-      onProgress(i / ayahs.length, 'جاري تنزيل الآية ${ayah.numberInSurah}...');
+      onProgress(i / ayahs.length, 'جاري تنزيل الآية ${toArabicDigits(ayah.numberInSurah)}...');
       final url = getEveryAyahUrl(ayah.surahNumber, ayah.numberInSurah);
 
-      await AudioDownloadService.instance.downloadAudio(
-        url: url,
-        category: 'ayahs',
-        fileName: fileName,
-        onProgress: (p) {
-          final totalProgress = (i + p) / ayahs.length;
-          onProgress(totalProgress, 'جاري تنزيل الآية ${ayah.numberInSurah} (${(p * 100).toInt()}%)');
-        },
-      );
+      // المصدر الأساسي EveryAyah (العفاسي)؛ عند تعذّره يُجرَّب
+      // تلقائياً بديل AlQuranCloud (العفاسي أيضاً) برقم الآية العام.
+      try {
+        await AudioDownloadService.instance.downloadAudio(
+          url: url,
+          category: 'ayahs',
+          fileName: fileName,
+          onProgress: (p) {
+            final totalProgress = (i + p) / ayahs.length;
+            onProgress(totalProgress, 'جاري تنزيل الآية ${toArabicDigits(ayah.numberInSurah)} (${toArabicDigits((p * 100).toInt())}٪)');
+          },
+        );
+      } catch (_) {
+        await AudioDownloadService.instance.downloadAudio(
+          url: getAlQuranCloudAyahUrl(ayah.number),
+          category: 'ayahs',
+          fileName: fileName,
+          onProgress: (p) {
+            final totalProgress = (i + p) / ayahs.length;
+            onProgress(totalProgress, 'جاري تنزيل الآية ${toArabicDigits(ayah.numberInSurah)} (${toArabicDigits((p * 100).toInt())}٪)');
+          },
+        );
+      }
 
-      onProgress((i + 1) / ayahs.length, 'تم تنزيل الآية ${ayah.numberInSurah}');
+      onProgress((i + 1) / ayahs.length, 'تم تنزيل الآية ${toArabicDigits(ayah.numberInSurah)}');
     }
   }
 
   /// Downloads a complete Surah MP3 file using [Dio].
   /// [cancelToken] يمرَّر إلى Dio ليمكن إلغاء التحميل من الواجهة
   /// (التحميل المجمّع).
+  /// المصدر الأساسي Mp3Quran (العفاسي)؛ عند تعذّره يُجرَّب
+  /// تلقائياً بديل AlQuranCloud (العفاسي أيضاً). إلغاء المستخدم
+  /// (CancelToken) لا يجرّب البديل بل يعيد رمي خطأ الإلغاء.
   Future<void> downloadSurah(
     int surahNumber, {
     required void Function(double progress) onProgress,
@@ -214,13 +255,28 @@ class QuranAudioService {
     final key = formatSurahKey(surahNumber);
     final url = getSurahAudioUrl(surahNumber);
 
-    await AudioDownloadService.instance.downloadAudio(
-      url: url,
-      category: 'surahs',
-      fileName: '$key.mp3',
-      onProgress: onProgress,
-      cancelToken: cancelToken,
-    );
+    try {
+      await AudioDownloadService.instance.downloadAudio(
+        url: url,
+        category: 'surahs',
+        fileName: '$key.mp3',
+        onProgress: onProgress,
+        cancelToken: cancelToken,
+      );
+    } catch (e) {
+      if (e is DioException && e.type == DioExceptionType.cancel) {
+        rethrow;
+      }
+      debugPrint(
+          'Primary surah download failed for $surahNumber, trying AlQuranCloud fallback: $e');
+      await AudioDownloadService.instance.downloadAudio(
+        url: getSurahAudioFallbackUrl(surahNumber),
+        category: 'surahs',
+        fileName: '$key.mp3',
+        onProgress: onProgress,
+        cancelToken: cancelToken,
+      );
+    }
   }
 
   /// Deletes a downloaded Surah MP3.

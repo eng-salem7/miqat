@@ -24,6 +24,22 @@ class AndalusianPalette {
   static const Color lightTextPrimary = Color(0xFF0D2B1E);
   static const Color lightTextSecondary = Color(0xFF3D594B);
   static const Color lightBorder = Color(0xFFD5CEBE);
+
+  /// لون النص الأساسي حسب الوضع (فاتح/ليلي).
+  static Color textPrimary(bool isDark) =>
+      isDark ? darkTextPrimary : lightTextPrimary;
+
+  /// لون النص الثانوي حسب الوضع (فاتح/ليلي).
+  static Color textSecondary(bool isDark) =>
+      isDark ? darkTextSecondary : lightTextSecondary;
+
+  /// لون البطاقات حسب الوضع (فاتح/ليلي).
+  static Color card(bool isDark) => isDark ? darkSurface : lightModal;
+
+  /// لون العناوين: الأخضر الداكن 0xFF0B3D2E في الفاتح،
+  /// ويتحول إلى الذهبي في الليلي ليبقى مقروءاً على الخلفيات الداكنة.
+  static Color heading(bool isDark) =>
+      isDark ? darkAccentGold : const Color(0xFF0B3D2E);
 }
 
 class AppTheme {
@@ -50,6 +66,15 @@ class AppTheme {
       scaffoldBackgroundColor: AndalusianPalette.darkBg,
       canvasColor: AndalusianPalette.darkSurface,
       cardColor: AndalusianPalette.darkSurface,
+      hintColor: AndalusianPalette.darkTextSecondary,
+      textTheme: const TextTheme(
+        bodyLarge: TextStyle(color: AndalusianPalette.darkTextPrimary),
+        bodyMedium: TextStyle(color: AndalusianPalette.darkTextPrimary),
+        bodySmall: TextStyle(color: AndalusianPalette.darkTextSecondary),
+        titleLarge: TextStyle(color: AndalusianPalette.darkTextPrimary),
+        titleMedium: TextStyle(color: AndalusianPalette.darkTextPrimary),
+        titleSmall: TextStyle(color: AndalusianPalette.darkTextSecondary),
+      ),
       dialogTheme: const DialogThemeData(
         backgroundColor: AndalusianPalette.darkModal,
       ),
@@ -144,6 +169,15 @@ class AppTheme {
       scaffoldBackgroundColor: AndalusianPalette.lightBg,
       canvasColor: AndalusianPalette.lightSurface,
       cardColor: AndalusianPalette.lightSurface,
+      hintColor: AndalusianPalette.lightTextSecondary,
+      textTheme: const TextTheme(
+        bodyLarge: TextStyle(color: AndalusianPalette.lightTextPrimary),
+        bodyMedium: TextStyle(color: AndalusianPalette.lightTextPrimary),
+        bodySmall: TextStyle(color: AndalusianPalette.lightTextSecondary),
+        titleLarge: TextStyle(color: AndalusianPalette.lightTextPrimary),
+        titleMedium: TextStyle(color: AndalusianPalette.lightTextPrimary),
+        titleSmall: TextStyle(color: AndalusianPalette.lightTextSecondary),
+      ),
       dialogTheme: const DialogThemeData(
         backgroundColor: AndalusianPalette.lightModal,
       ),
