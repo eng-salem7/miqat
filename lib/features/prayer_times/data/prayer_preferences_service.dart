@@ -1,6 +1,7 @@
 import 'package:adhan/adhan.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../domain/prayer_city.dart';
 import '../domain/prayer_settings.dart';
 import '../domain/prayer_slot.dart';
 import 'adhan_calculator.dart';
@@ -10,6 +11,7 @@ class PrayerPreferencesService {
 
   static const String _keyCalcMethod = 'prayer_calc_method';
   static const String _keyMadhab = 'prayer_madhab';
+  static const String _keyCityId = 'prayer_city_id';
   static const String _adjustPrefix = 'prayer_adjust_';
 
   static Future<bool> isPrayerEnabled(PrayerName prayer) async {
@@ -100,12 +102,32 @@ class PrayerPreferencesService {
     } catch (_) {}
   }
 
+  /// المدينة المحفوظة لمواقيت الصلاة (صنعاء إن لم يُختر غيرها).
+  static Future<PrayerCity> getCity() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return PrayerCity.fromId(prefs.getString(_keyCityId));
+    } catch (_) {
+      return PrayerCity.defaultCity;
+    }
+  }
+
+  static Future<void> saveCity(PrayerCity city) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_keyCityId, city.id);
+    } catch (_) {}
+  }
+
   static Future<AdhanCalculator> getCalculator() async {
     final settings = await getCalculationSettings();
+    final city = await getCity();
     return AdhanCalculator(
       method: settings.method,
       madhab: settings.madhab,
       minuteAdjustments: settings.adjustments,
+      latitude: city.latitude,
+      longitude: city.longitude,
     );
   }
 }

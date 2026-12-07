@@ -71,7 +71,6 @@ class _AdhkarReadingScreenState extends State<AdhkarReadingScreen> {
     final progress = totalCount > 0 ? completedCount / totalCount : 0.0;
 
     return Scaffold(
-      backgroundColor: const Color(0xFFFBF8F1),
       appBar: AppBar(
         title: Text(
           widget.category.title,

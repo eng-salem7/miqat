@@ -125,7 +125,7 @@ class QuranAudioService {
     final key = formatAyahKey(ayah.surahNumber, ayah.numberInSurah);
     final mediaItem = MediaItem(
       id: 'ayah_${ayah.number}',
-      title: 'آية ${ayah.numberInSurah}',
+      title: 'آية ${toArabicDigits(ayah.numberInSurah)}',
       artist: reciterName,
       album: 'القرآن الكريم',
     );
@@ -145,7 +145,7 @@ class QuranAudioService {
       category: 'ayahs',
       fileName: '$key.mp3',
       mediaId: 'ayah_${ayah.number}',
-      title: 'آية ${ayah.numberInSurah}',
+      title: 'آية ${toArabicDigits(ayah.numberInSurah)}',
       artist: reciterName,
       customTag: mediaItem,
     );
@@ -190,6 +190,14 @@ class QuranAudioService {
         album: 'القرآن الكريم',
       ),
     );
+  }
+
+  /// Checks if all ayahs of a whole Surah (per-ayah files) are
+  /// available offline. This is what the Quran page download button
+  /// checks: the button downloads the complete Surah, so it is
+  /// "downloaded" only when every ayah of the Surah is on the device.
+  Future<bool> isSurahAyahsOffline(List<Ayah> surahAyahs) async {
+    return isPageOffline(surahAyahs);
   }
 
   /// Downloads all Ayahs of a given page using [Dio].
@@ -238,6 +246,68 @@ class QuranAudioService {
       }
 
       onProgress((i + 1) / ayahs.length, 'تم تنزيل الآية ${toArabicDigits(ayah.numberInSurah)}');
+    }
+  }
+
+  /// Downloads **all ayahs of a whole Surah** (per-ayah audio files,
+  /// same storage as [downloadPage]) so the Surah can be listened to
+  /// offline from any of its pages. This is what the Quran page
+  /// download button uses: pressing it downloads the complete Surah
+  /// of the current page, from its first ayah to its last, not just
+  /// the page the user is on.
+  ///
+  /// Progress reported via [onProgress] is over the whole Surah
+  /// (0.0–1.0) with a status line such as "آية ٥ من ٢٨٦".
+  /// Ayahs already downloaded are skipped (reported as ready) and
+  /// are never re-downloaded, so a partially downloaded Surah is
+  /// simply completed.
+  Future<void> downloadSurahAyahs(
+    List<Ayah> surahAyahs, {
+    required void Function(double progress, String status) onProgress,
+  }) async {
+    if (kIsWeb || surahAyahs.isEmpty) return;
+
+    for (var i = 0; i < surahAyahs.length; i++) {
+      final ayah = surahAyahs[i];
+      final key = formatAyahKey(ayah.surahNumber, ayah.numberInSurah);
+      final fileName = '$key.mp3';
+      final position =
+          'آية ${toArabicDigits(ayah.numberInSurah)} من ${toArabicDigits(surahAyahs.length)}';
+
+      final exists = await AudioDownloadService.instance.isDownloaded('ayahs', fileName);
+      if (exists) {
+        onProgress((i + 1) / surahAyahs.length, '$position جاهزة محلياً');
+        continue;
+      }
+
+      onProgress(i / surahAyahs.length, 'جاري تنزيل $position...');
+      final url = getEveryAyahUrl(ayah.surahNumber, ayah.numberInSurah);
+
+      // المصدر الأساسي EveryAyah (العفاسي)؛ عند تعذّره يُجرَّب
+      // تلقائياً بديل AlQuranCloud (العفاسي أيضاً) برقم الآية العام.
+      try {
+        await AudioDownloadService.instance.downloadAudio(
+          url: url,
+          category: 'ayahs',
+          fileName: fileName,
+          onProgress: (p) {
+            final totalProgress = (i + p) / surahAyahs.length;
+            onProgress(totalProgress, 'جاري تنزيل $position (${toArabicDigits((p * 100).toInt())}٪)');
+          },
+        );
+      } catch (_) {
+        await AudioDownloadService.instance.downloadAudio(
+          url: getAlQuranCloudAyahUrl(ayah.number),
+          category: 'ayahs',
+          fileName: fileName,
+          onProgress: (p) {
+            final totalProgress = (i + p) / surahAyahs.length;
+            onProgress(totalProgress, 'جاري تنزيل $position (${toArabicDigits((p * 100).toInt())}٪)');
+          },
+        );
+      }
+
+      onProgress((i + 1) / surahAyahs.length, 'تم تنزيل $position');
     }
   }
 

@@ -33,7 +33,6 @@ class AboutDeveloperScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFFDFBF7),
       appBar: AppBar(
         title: const FittedBox(
           fit: BoxFit.scaleDown,

@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import '../../quran/domain/quran_models.dart';
+import '../../quran/domain/quran_text.dart';
 import '../../../services/misbar_recitation_service.dart';
 import '../domain/memorization_models.dart';
 import 'daily_review_plan.dart';
@@ -118,7 +119,7 @@ class DailyReviewService {
             .map((o) => QuizOption(text: o.word, isCorrect: o.isCorrect))
             .toList(),
         explanation:
-            'الكلمة الصحيحة هي: "$targetWord" في الآية (${ayah.numberInSurah}) من ${surah.name}.',
+            'الكلمة الصحيحة هي: "$targetWord" في الآية (${toArabicDigits(ayah.numberInSurah)}) من ${surah.name}.',
       ),
     );
   }

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../../app/theme/app_theme.dart';
+import '../../../../app/widgets/miqat_widgets.dart';
 import '../../data/mutashabihat_service.dart';
 import '../../domain/quran_models.dart';
 import '../../domain/quran_text.dart';
@@ -168,15 +169,10 @@ class _MutashabihatScreenState extends State<MutashabihatScreen> {
                 }
                 final groups = snapshot.data ?? const [];
                 if (groups.isEmpty) {
-                  return const Center(
-                    child: Padding(
-                      padding: EdgeInsets.all(24),
-                      child: Text(
-                        'لا توجد آيات متشابهة في هذه السورة',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(fontSize: 15),
-                      ),
-                    ),
+                  return const EmptyState(
+                    icon: Icons.copy_all_rounded,
+                    title: 'لا توجد آيات متشابهة في هذه السورة',
+                    message: 'اختر سورة أخرى من القائمة لتصفّح متشابهاتها.',
                   );
                 }
                 return ListView.separated(

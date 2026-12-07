@@ -11,6 +11,18 @@ class DailyReviewStore {
   static const String _lastDateKey = 'hifz_daily_review_last_date_v1';
   static const String _lastCountKey = 'hifz_daily_review_last_count_v1';
   static const String _lastScoreKey = 'hifz_daily_review_last_score_v1';
+  static const String _reminderEnabledKey = 'hifz_daily_review_reminder_v1';
+
+  /// هل تذكير المراجعة اليومي (إشعار ٨ مساءً) مفعّل؟
+  Future<bool> reviewReminderEnabled() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_reminderEnabledKey) ?? false;
+  }
+
+  Future<void> setReviewReminderEnabled(bool enabled) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_reminderEnabledKey, enabled);
+  }
 
   /// تاريخ آخر اختبار يومي مكتمل (yyyy-MM-dd) أو null.
   Future<String?> lastReviewDate() async {

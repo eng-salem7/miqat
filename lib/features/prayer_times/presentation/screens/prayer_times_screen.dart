@@ -5,7 +5,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../../app/theme/app_theme.dart';
-import '../../../../core/constants/app_constants.dart';
 import '../../../../core/services/battery_optimization_service.dart';
 import '../../../../core/services/notification_service.dart';
 import '../../data/prayer_preferences_service.dart';
@@ -107,14 +106,15 @@ class _PrayerTimesScreenState extends ConsumerState<PrayerTimesScreen> {
     if (await BatteryOptimizationService.isExempt()) return;
     if (!mounted) return;
 
+    final cityName = ref.read(prayerCityProvider).name;
     final allow = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('تحسين أداء البطارية', style: TextStyle(fontFamily: 'Amiri')),
-        content: const Text(
-          'لضمان تشغيل الأذان في وقته تماماً في العاصمة صنعاء حتى عند إغلاق التطبيق وقفل الشاشة، '
+        content: Text(
+          'لضمان تشغيل الأذان في وقته تماماً في $cityName حتى عند إغلاق التطبيق وقفل الشاشة، '
           'يرجى السماح لميقات بتجاهل تحسين البطارية.',
-          style: TextStyle(fontFamily: 'Amiri'),
+          style: const TextStyle(fontFamily: 'Amiri'),
         ),
         actions: [
           TextButton(
@@ -166,7 +166,7 @@ class _PrayerTimesScreenState extends ConsumerState<PrayerTimesScreen> {
                   Icon(Icons.location_on, size: 12, color: goldCol),
                   const SizedBox(width: 4),
                   Text(
-                    AppConstants.locationName,
+                    ref.watch(prayerCityProvider).name,
                     style: TextStyle(
                       fontSize: 11,
                       color: isDark ? AndalusianPalette.darkTextSecondary : AndalusianPalette.lightTextSecondary,
@@ -232,65 +232,111 @@ class _PrayerTimesScreenState extends ConsumerState<PrayerTimesScreen> {
             ),
             child: Column(
               children: [
-                // Gregorian & Hijri Dates (Wrap prevents horizontal overflow)
-                Wrap(
-                  alignment: WrapAlignment.spaceBetween,
-                  runSpacing: 4,
-                  spacing: 12,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Text(
-                      _formatArabicDate(_now),
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.bold,
-                        color: isDark ? AndalusianPalette.darkTextPrimary : AndalusianPalette.lightTextPrimary,
-                      ),
-                    ),
-                    Text(
-                      _formatHijriDate(_now),
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.bold,
-                        color: goldCol,
-                      ),
-                    ),
-                  ],
+                // Gregorian & Hijri Dates: Hijri prominent on top
+                Text(
+                  _formatHijriDate(_now),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.bold,
+                    fontFamily: 'Amiri',
+                    color: goldCol,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  _formatArabicDate(_now),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.bold,
+                    color: isDark ? AndalusianPalette.darkTextSecondary : AndalusianPalette.lightTextSecondary,
+                  ),
                 ),
                 const SizedBox(height: 12),
                 const Divider(height: 1),
                 const SizedBox(height: 12),
 
-                // Next prayer name & Countdown
+                // Next prayer: live countdown inside a progress ring
+                // showing the elapsed fraction between the previous
+                // and the next prayer.
                 if (nextSlot != null && remainingDuration != null) ...[
-                  Text(
-                    'الصلاة القادمة: ${nextSlot.name.arabicName}',
-                    style: TextStyle(
-                      fontSize: 14,
-                      color: isDark ? AndalusianPalette.darkTextSecondary : AndalusianPalette.lightTextSecondary,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      _formatCountdown(remainingDuration),
-                      style: TextStyle(
-                        fontSize: 32,
-                        fontWeight: FontWeight.bold,
-                        letterSpacing: 2,
-                        fontFamily: 'Amiri',
-                        color: goldCol,
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      SizedBox(
+                        width: 124,
+                        height: 124,
+                        child: Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            SizedBox.expand(
+                              child: CircularProgressIndicator(
+                                value: _elapsedFraction(prayers, nextSlot, _now),
+                                strokeWidth: 8,
+                                backgroundColor: borderCol,
+                                valueColor: AlwaysStoppedAnimation<Color>(goldCol),
+                              ),
+                            ),
+                            Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                    _formatCountdown(remainingDuration),
+                                    style: TextStyle(
+                                      fontSize: 20,
+                                      fontWeight: FontWeight.bold,
+                                      fontFamily: 'Amiri',
+                                      color: goldCol,
+                                    ),
+                                  ),
+                                ),
+                                Text(
+                                  'متبقي',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: isDark ? AndalusianPalette.darkTextSecondary : AndalusianPalette.lightTextSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'متبقي على رفع الأذان',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: isDark ? AndalusianPalette.darkTextSecondary : AndalusianPalette.lightTextSecondary,
-                    ),
+                      const SizedBox(width: 16),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'الصلاة القادمة',
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: isDark ? AndalusianPalette.darkTextSecondary : AndalusianPalette.lightTextSecondary,
+                              ),
+                            ),
+                            Text(
+                              nextSlot.name.arabicName,
+                              style: TextStyle(
+                                fontSize: 24,
+                                fontWeight: FontWeight.bold,
+                                fontFamily: 'Amiri',
+                                color: isDark ? AndalusianPalette.darkTextPrimary : AndalusianPalette.lightTextPrimary,
+                              ),
+                            ),
+                            Text(
+                              'متبقي على رفع الأذان',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: isDark ? AndalusianPalette.darkTextSecondary : AndalusianPalette.lightTextSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
                 ] else ...[
                   Text(
@@ -378,6 +424,29 @@ class _PrayerTimesScreenState extends ConsumerState<PrayerTimesScreen> {
               ),
             ),
             onPressed: _testAdhan,
+          ),
+
+          const SizedBox(height: 16),
+
+          // 3b. Qibla Compass Button
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+              side: BorderSide(color: goldCol.withValues(alpha: 0.8), width: 1.2),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              backgroundColor: cardBg,
+            ),
+            icon: Icon(Icons.explore_rounded, color: goldCol),
+            label: Text(
+              'بوصلة القبلة (تعمل دون إنترنت)',
+              style: TextStyle(
+                fontFamily: 'Amiri',
+                fontSize: 14,
+                fontWeight: FontWeight.bold,
+                color: isDark ? AndalusianPalette.darkTextPrimary : AndalusianPalette.lightTextPrimary,
+              ),
+            ),
+            onPressed: () => context.push('/qibla'),
           ),
 
           const SizedBox(height: 16),
@@ -505,6 +574,33 @@ class _PrayerTimesScreenState extends ConsumerState<PrayerTimesScreen> {
         ],
       ),
     );
+  }
+
+  /// Fraction of the interval between the previous prayer and the next one
+  /// that has already elapsed (0..1), for the countdown progress ring.
+  /// Uses the existing prayer slots only; no new calculation of the times.
+  double _elapsedFraction(
+      List<PrayerSlot> prayers, PrayerSlot next, DateTime now) {
+    if (prayers.isEmpty) return 0;
+    final index = prayers.indexOf(next);
+    late final DateTime prevTime;
+    if (index > 0) {
+      prevTime = prayers[index - 1].time;
+    } else if (index == 0) {
+      // Next is today's Fajr: previous prayer is yesterday's Isha.
+      final yesterday = ref
+          .read(adhanCalculatorProvider)
+          .prayersOn(now.subtract(const Duration(days: 1)));
+      final isha = yesterday.where((p) => p.name == PrayerName.isha);
+      if (isha.isEmpty) return 0;
+      prevTime = isha.first.time;
+    } else {
+      // Next is tomorrow's Fajr (not in today's list): previous is today's Isha.
+      prevTime = prayers.last.time;
+    }
+    final total = next.time.difference(prevTime).inSeconds;
+    if (total <= 0) return 0;
+    return (now.difference(prevTime).inSeconds / total).clamp(0.0, 1.0);
   }
 
   (PrayerSlot?, Duration?) _resolveNextPrayer(List<PrayerSlot> prayers, DateTime now) {

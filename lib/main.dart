@@ -10,8 +10,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'app/app.dart';
 import 'app/router.dart';
 import 'app/theme/app_theme.dart';
+import 'app/theme/font_scale.dart';
 import 'core/services/notification_service.dart';
 import 'core/storage/hive_boxes.dart';
+import 'features/onboarding/data/onboarding_service.dart';
 import 'features/prayer_times/data/prayer_alarm_scheduler.dart';
 import 'features/quran/data/tafsir_service.dart';
 
@@ -26,7 +28,9 @@ Future<void> main() async {
   }
 
   // 2. Load theme preference (defaults to Warm Quran Parchment Light Mode if unset)
+  //    and the global font-size preference (defaults to medium, factor 1.0).
   ThemeMode initialThemeMode = ThemeMode.light;
+  AppFontSize initialFontSize = AppFontSize.medium;
   try {
     final prefs = await SharedPreferences.getInstance();
     final modeStr = prefs.getString(ThemeNotifier.prefKey);
@@ -37,11 +41,19 @@ Future<void> main() async {
     } else {
       initialThemeMode = ThemeMode.light;
     }
+    initialFontSize = AppFontSize.fromName(prefs.getString(FontScaleNotifier.prefKey));
   } catch (e) {
-    debugPrint('Theme preference load error: $e');
+    debugPrint('Theme/font-size preference load error: $e');
   }
 
-  // 3. Initialize JustAudioBackground BEFORE any AudioPlayer instance is accessed
+  // 3. Onboarding flag: show the welcome screen only on first launch.
+  try {
+    onboardingCompleted = await OnboardingService.isCompleted();
+  } catch (e) {
+    debugPrint('Onboarding flag load error: $e');
+  }
+
+  // 4. Initialize JustAudioBackground BEFORE any AudioPlayer instance is accessed
   if (!kIsWeb) {
     try {
       await JustAudioBackground.init(
@@ -55,19 +67,22 @@ Future<void> main() async {
     }
   }
 
-  // 4. Launch UI immediately!
+  // 5. Launch UI immediately!
   runApp(
     ProviderScope(
       overrides: [
         themeModeProvider.overrideWith(
           (ref) => ThemeNotifier(initialMode: initialThemeMode),
         ),
+        fontScaleProvider.overrideWith(
+          (ref) => FontScaleNotifier(initialSize: initialFontSize),
+        ),
       ],
       child: const MiqatApp(),
     ),
   );
 
-  // 5. Initialize background services asynchronously without blocking startup
+  // 6. Initialize background services asynchronously without blocking startup
   unawaited(_initBackgroundServices());
 }
 

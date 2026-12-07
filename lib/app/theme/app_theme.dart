@@ -33,6 +33,16 @@ class AndalusianPalette {
   static Color textSecondary(bool isDark) =>
       isDark ? darkTextSecondary : lightTextSecondary;
 
+  /// لون الحدود حسب الوضع (فاتح/ليلي).
+  static Color border(bool isDark) => isDark ? darkBorder : lightBorder;
+
+  /// الذهبي حسب الوضع (فاتح/ليلي).
+  static Color gold(bool isDark) =>
+      isDark ? darkAccentGold : lightAccentGold;
+
+  /// الأخضر الأساسي (لون العناوين والأزرار الرئيسية).
+  static const Color primaryGreen = Color(0xFF0B3D2E);
+
   /// لون البطاقات حسب الوضع (فاتح/ليلي).
   static Color card(bool isDark) => isDark ? darkSurface : lightModal;
 
@@ -41,6 +51,60 @@ class AndalusianPalette {
   static Color heading(bool isDark) =>
       isDark ? darkAccentGold : const Color(0xFF0B3D2E);
 }
+
+/// رموز التصميم الموحّدة لكل الشاشات (البند 7):
+/// نصف قطر واحد للبطاقات (16)، ونصف قطر أصغر للعناصر الداخلية (12)،
+/// وحشوة موحّدة (16) ومسافات موحّدة، وظل خفيف واحد، ولوحة الألوان
+/// نفسها من [AndalusianPalette] (الأخضر الداكن والذهبي).
+/// أي بطاقة جديدة يجب أن تستخدم [AppDesign.cardDecoration] أو [MiqatCard]
+/// بدل تعريف BoxDecoration خاص بها.
+class AppDesign {
+  AppDesign._();
+
+  /// نصف قطر البطاقات الكبيرة.
+  static const double cardRadius = 16;
+
+  /// نصف قطر العناصر الداخلية (أيقونات، شارات، حقول).
+  static const double innerRadius = 12;
+
+  /// نصف قطر الشرائح الصغيرة (chips).
+  static const double chipRadius = 8;
+
+  /// حشوة الشاشة والبطاقة الموحّدة.
+  static const double screenPadding = 16;
+  static const double cardPadding = 16;
+
+  /// المسافات العمودية/الأفقية الموحّدة بين العناصر.
+  static const double sectionSpacing = 16;
+  static const double itemSpacing = 12;
+
+  static BorderRadius get cardBorderRadius =>
+      BorderRadius.circular(cardRadius);
+  static BorderRadius get innerBorderRadius =>
+      BorderRadius.circular(innerRadius);
+
+  /// ظل خفيف موحّد للبطاقات (بدل elevation متفاوت 0/2/4).
+  static List<BoxShadow> get cardShadow => [
+        BoxShadow(
+          color: Colors.black.withValues(alpha: 0.06),
+          blurRadius: 8,
+          offset: const Offset(0, 2),
+        ),
+      ];
+
+  /// زخرفة البطاقة الموحّدة: لون البطاقة من السمة، حد ذهبي خفيف،
+  /// نصف قطر 16، وظل خفيف.
+  static BoxDecoration cardDecoration(bool isDark) => BoxDecoration(
+        color: AndalusianPalette.card(isDark),
+        borderRadius: cardBorderRadius,
+        border: Border.all(color: AndalusianPalette.border(isDark)),
+        boxShadow: cardShadow,
+      );
+
+  /// لون الذهبي حسب الوضع.
+  static Color gold(bool isDark) => AndalusianPalette.gold(isDark);
+}
+
 
 class AppTheme {
   AppTheme._();

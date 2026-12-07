@@ -883,7 +883,7 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
         SnackBar(
           content: Text(
             'إجابة غير صحيحة! الصواب هو: "${question.targetWord}" (تم الحفظ في سجل أخطائي)',
-            style: const TextStyle(fontFamily: 'Amiri'),
+            style: const TextStyle(fontFamily: 'Uthmani'),
           ),
           backgroundColor: const Color(0xFFD32F2F),
           duration: const Duration(seconds: 3),
@@ -982,6 +982,7 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ref.read(lastReadPageProvider.notifier).save(_currentPage);
+      ref.read(readingProgressProvider.notifier).markRead(_currentPage);
       if (widget.startRecitation && mounted) {
         final data = ref.read(quranDataProvider).valueOrNull;
         if (data != null) {
@@ -2013,7 +2014,10 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                   PopupMenuItem(
                     value: 'download_page',
                     enabled: false,
-                    child: _PageDownloadAction(ayahs: ayahs),
+                    child: _PageDownloadAction(
+                      surahAyahs: surahAyahsForPage(data, ayahs),
+                      surahLabel: surahLabelForPage(data, ayahs),
+                    ),
                   ),
                   const PopupMenuItem(
                     value: 'audio_manager',
@@ -2074,6 +2078,7 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                   }
                 });
                 ref.read(lastReadPageProvider.notifier).save(page);
+                ref.read(readingProgressProvider.notifier).markRead(page);
               },
               itemBuilder: (context, index) {
                 final page = index + 1;
@@ -2165,7 +2170,7 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                       style: const TextStyle(
                         color: Colors.white,
                         fontSize: 13,
-                        fontFamily: 'Amiri',
+                        fontFamily: 'Uthmani',
                         fontWeight: FontWeight.bold,
                       ),
                       maxLines: 1,
@@ -2198,7 +2203,7 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                       style: TextStyle(
                         color: goldCol,
                         fontSize: 13,
-                        fontFamily: 'Amiri',
+                        fontFamily: 'Uthmani',
                         fontWeight: FontWeight.bold,
                       ),
                       maxLines: 1,
@@ -2456,7 +2461,7 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                   child: Text(
                     '${question.surah.name} • الآية ${ayahEndMarker(question.ayah.numberInSurah)}',
                     style: TextStyle(
-                      fontFamily: 'Amiri',
+                      fontFamily: 'Uthmani',
                       fontWeight: FontWeight.bold,
                       fontSize: 14,
                       color: textCol,
@@ -2782,7 +2787,10 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                 ),
               ),
               const SizedBox(width: 8),
-              _PageDownloadFloatingButton(ayahs: ayahs),
+              _PageDownloadFloatingButton(
+                surahAyahs: surahAyahsForPage(data, ayahs),
+                surahLabel: surahLabelForPage(data, ayahs),
+              ),
             ],
           ),
         );
@@ -3373,12 +3381,55 @@ class _BismillahBanner extends StatelessWidget {
   }
 }
 
-/// Floating action button for Page Audio Download with UI states:
-/// [Icons.cloud_download], [CircularProgressIndicator], and [Icons.cloud_done].
-class _PageDownloadFloatingButton extends StatefulWidget {
-  const _PageDownloadFloatingButton({required this.ayahs});
+/// All ayahs of every Surah appearing on a Mushaf page, in order:
+/// the complete Surah(s) of the current page, from the first ayah to
+/// the last. A page can span two Surahs (the end of one and the start
+/// of the next), so all of them are included.
+List<Ayah> surahAyahsForPage(QuranData data, List<Ayah> pageAyahs) {
+  final surahNumbers = <int>[];
+  for (final ayah in pageAyahs) {
+    if (!surahNumbers.contains(ayah.surahNumber)) {
+      surahNumbers.add(ayah.surahNumber);
+    }
+  }
+  final all = <Ayah>[];
+  for (final n in surahNumbers) {
+    all.addAll(data.surah(n).ayahs);
+  }
+  return all;
+}
 
-  final List<Ayah> ayahs;
+/// Display label for the Surah(s) of a page, e.g. «سورة البقرة»,
+/// or «سورتا البقرة وآل عمران» when the page spans two Surahs.
+String surahLabelForPage(QuranData data, List<Ayah> pageAyahs) {
+  final names = <String>[];
+  for (final ayah in pageAyahs) {
+    final name = data.surah(ayah.surahNumber).name;
+    if (!names.contains(name)) names.add(name);
+  }
+  if (names.isEmpty) return 'السورة';
+  if (names.length == 1) return 'سورة ${names.first}';
+  return 'سورتا ${names.join(' و')}';
+}
+
+/// Floating action button for Surah Audio Download with UI states:
+/// [Icons.cloud_download], [CircularProgressIndicator], and [Icons.cloud_done].
+///
+/// The button downloads the **whole Surah** of the current page
+/// (all its ayahs, first to last), not just the visible page.
+/// Ayahs already on the device are skipped, so a partially
+/// downloaded Surah is simply completed.
+class _PageDownloadFloatingButton extends StatefulWidget {
+  const _PageDownloadFloatingButton({
+    required this.surahAyahs,
+    required this.surahLabel,
+  });
+
+  /// All ayahs of the Surah(s) of the current page.
+  final List<Ayah> surahAyahs;
+
+  /// Display label such as «سورة البقرة».
+  final String surahLabel;
 
   @override
   State<_PageDownloadFloatingButton> createState() =>
@@ -3400,14 +3451,14 @@ class _PageDownloadFloatingButtonState
   @override
   void didUpdateWidget(covariant _PageDownloadFloatingButton oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.ayahs != widget.ayahs) {
+    if (oldWidget.surahAyahs != widget.surahAyahs) {
       _checkStatus();
     }
   }
 
   Future<void> _checkStatus() async {
     final offline =
-        await QuranAudioService.instance.isPageOffline(widget.ayahs);
+        await QuranAudioService.instance.isSurahAyahsOffline(widget.surahAyahs);
     if (mounted) setState(() => _isOffline = offline);
   }
 
@@ -3418,8 +3469,8 @@ class _PageDownloadFloatingButtonState
     });
 
     try {
-      await QuranAudioService.instance.downloadPage(
-        widget.ayahs,
+      await QuranAudioService.instance.downloadSurahAyahs(
+        widget.surahAyahs,
         onProgress: (p, status) {
           if (mounted) setState(() => _progress = p);
         },
@@ -3430,10 +3481,10 @@ class _PageDownloadFloatingButtonState
           _isOffline = true;
         });
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('تم تنزيل تلاوة الصفحة بنجاح للاستماع أوفلاين'),
-            backgroundColor: Color(0xFF0B3D2E),
-            duration: Duration(seconds: 2),
+          SnackBar(
+            content: Text('تم تنزيل تلاوة ${widget.surahLabel} كاملة للاستماع أوفلاين'),
+            backgroundColor: const Color(0xFF0B3D2E),
+            duration: const Duration(seconds: 2),
           ),
         );
       }
@@ -3441,7 +3492,7 @@ class _PageDownloadFloatingButtonState
       if (mounted) {
         setState(() => _isDownloading = false);
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('فشل تنزيل الصفحة: $e')),
+          SnackBar(content: Text('فشل تنزيل ${widget.surahLabel}: $e')),
         );
       }
     }
@@ -3469,14 +3520,14 @@ class _PageDownloadFloatingButtonState
     if (_isOffline) {
       return FloatingActionButton.small(
         heroTag: 'fab_download_page_state',
-        tooltip: 'تم التنزيل (جاهزة أوفلاين)',
+        tooltip: 'تم التنزيل (السورة كاملة جاهزة أوفلاين)',
         backgroundColor: const Color(0xFF0B3D2E),
         foregroundColor: const Color(0xFFC5A059),
         onPressed: () {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('تلاوة هذه الصفحة محملة بالكامل وتعمل بدون إنترنت'),
-              duration: Duration(seconds: 2),
+            SnackBar(
+              content: Text('تلاوة ${widget.surahLabel} محملة بالكامل وتعمل بدون إنترنت'),
+              duration: const Duration(seconds: 2),
             ),
           );
         },
@@ -3486,7 +3537,7 @@ class _PageDownloadFloatingButtonState
 
     return FloatingActionButton.small(
       heroTag: 'fab_download_page_state',
-      tooltip: 'تنزيل تلاوة الصفحة للاستماع بدون نت',
+      tooltip: 'تنزيل تلاوة السورة كاملة للاستماع بدون نت',
       backgroundColor: const Color(0xFFC5A059),
       foregroundColor: const Color(0xFF0B3D2E),
       onPressed: _download,
@@ -3495,11 +3546,19 @@ class _PageDownloadFloatingButtonState
   }
 }
 
-/// AppBar Action widget for Page Audio Download.
+/// AppBar Action widget for Surah Audio Download (same whole-Surah
+/// behavior as [_PageDownloadFloatingButton]).
 class _PageDownloadAction extends StatefulWidget {
-  const _PageDownloadAction({required this.ayahs});
+  const _PageDownloadAction({
+    required this.surahAyahs,
+    required this.surahLabel,
+  });
 
-  final List<Ayah> ayahs;
+  /// All ayahs of the Surah(s) of the current page.
+  final List<Ayah> surahAyahs;
+
+  /// Display label such as «سورة البقرة».
+  final String surahLabel;
 
   @override
   State<_PageDownloadAction> createState() => _PageDownloadActionState();
@@ -3519,14 +3578,14 @@ class _PageDownloadActionState extends State<_PageDownloadAction> {
   @override
   void didUpdateWidget(covariant _PageDownloadAction oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.ayahs != widget.ayahs) {
+    if (oldWidget.surahAyahs != widget.surahAyahs) {
       _checkStatus();
     }
   }
 
   Future<void> _checkStatus() async {
     final offline =
-        await QuranAudioService.instance.isPageOffline(widget.ayahs);
+        await QuranAudioService.instance.isSurahAyahsOffline(widget.surahAyahs);
     if (mounted) setState(() => _isOffline = offline);
   }
 
@@ -3537,8 +3596,8 @@ class _PageDownloadActionState extends State<_PageDownloadAction> {
     });
 
     try {
-      await QuranAudioService.instance.downloadPage(
-        widget.ayahs,
+      await QuranAudioService.instance.downloadSurahAyahs(
+        widget.surahAyahs,
         onProgress: (p, status) {
           if (mounted) setState(() => _progress = p);
         },
@@ -3549,10 +3608,10 @@ class _PageDownloadActionState extends State<_PageDownloadAction> {
           _isOffline = true;
         });
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('تم تنزيل تلاوة الصفحة بنجاح للاستماع أوفلاين'),
-            backgroundColor: Color(0xFF0B3D2E),
-            duration: Duration(seconds: 2),
+          SnackBar(
+            content: Text('تم تنزيل تلاوة ${widget.surahLabel} كاملة للاستماع أوفلاين'),
+            backgroundColor: const Color(0xFF0B3D2E),
+            duration: const Duration(seconds: 2),
           ),
         );
       }
@@ -3560,7 +3619,7 @@ class _PageDownloadActionState extends State<_PageDownloadAction> {
       if (mounted) {
         setState(() => _isDownloading = false);
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('فشل تنزيل الصفحة: $e')),
+          SnackBar(content: Text('فشل تنزيل ${widget.surahLabel}: $e')),
         );
       }
     }
@@ -3569,16 +3628,31 @@ class _PageDownloadActionState extends State<_PageDownloadAction> {
   @override
   Widget build(BuildContext context) {
     if (_isDownloading) {
+      // Spinner + percentage of the whole-Surah download.
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12),
-        child: SizedBox(
-          width: 22,
-          height: 22,
-          child: CircularProgressIndicator(
-            value: _progress > 0 ? _progress : null,
-            strokeWidth: 2,
-            color: const Color(0xFFC5A059),
-          ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: 22,
+              height: 22,
+              child: CircularProgressIndicator(
+                value: _progress > 0 ? _progress : null,
+                strokeWidth: 2,
+                color: const Color(0xFFC5A059),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Text(
+              '${toArabicDigits((_progress * 100).toInt())}٪',
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.bold,
+                color: Color(0xFFC5A059),
+              ),
+            ),
+          ],
         ),
       );
     }
@@ -3586,12 +3660,12 @@ class _PageDownloadActionState extends State<_PageDownloadAction> {
     if (_isOffline) {
       return IconButton(
         icon: const Icon(Icons.cloud_done, color: Color(0xFFC5A059)),
-        tooltip: 'تلاوة الصفحة محملة أوفلاين',
+        tooltip: 'تلاوة السورة كاملة محملة أوفلاين',
         onPressed: () {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('تلاوة هذه الصفحة محملة بالكامل وتعمل بدون إنترنت'),
-              duration: Duration(seconds: 2),
+            SnackBar(
+              content: Text('تلاوة ${widget.surahLabel} محملة بالكامل وتعمل بدون إنترنت'),
+              duration: const Duration(seconds: 2),
             ),
           );
         },
@@ -3600,7 +3674,7 @@ class _PageDownloadActionState extends State<_PageDownloadAction> {
 
     return IconButton(
       icon: const Icon(Icons.cloud_download),
-      tooltip: 'تنزيل تلاوة الصفحة للاستماع بدون نت',
+      tooltip: 'تنزيل تلاوة السورة كاملة للاستماع بدون نت',
       onPressed: _download,
     );
   }

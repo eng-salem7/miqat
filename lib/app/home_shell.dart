@@ -8,6 +8,7 @@ import '../features/islamic_library/presentation/screens/islamic_library_screen.
 import '../features/prayer_times/presentation/screens/prayer_times_screen.dart';
 import '../features/quran/presentation/screens/quran_home_screen.dart';
 import 'theme/app_theme.dart';
+import 'theme/font_scale.dart';
 
 class HomeShell extends ConsumerStatefulWidget {
   const HomeShell({super.key});
@@ -22,6 +23,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   @override
   Widget build(BuildContext context) {
     final themeMode = ref.watch(themeModeProvider);
+    final fontSize = ref.watch(fontScaleProvider);
     final isDark = themeMode == ThemeMode.dark;
     final goldCol = isDark ? AndalusianPalette.darkAccentGold : AndalusianPalette.lightAccentGold;
     final primaryCol = isDark ? AndalusianPalette.darkPrimary : AndalusianPalette.lightPrimary;
@@ -35,8 +37,8 @@ class _HomeShellState extends ConsumerState<HomeShell> {
               decoration: BoxDecoration(
                 gradient: LinearGradient(
                   colors: isDark
-                      ? [const Color(0xFF0A1622), const Color(0xFF1B7A8C)]
-                      : [const Color(0xFF156575), const Color(0xFF2A8396)],
+                      ? [AndalusianPalette.darkPrimary, AndalusianPalette.darkAccentGold]
+                      : [AndalusianPalette.lightPrimary, AndalusianPalette.lightAccentGold],
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
                 ),
@@ -108,7 +110,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
               },
             ),
             ListTile(
-              leading: const Icon(Icons.format_list_bulleted_rounded, color: Color(0xFFD32F2F)),
+              leading: Icon(Icons.format_list_bulleted_rounded, color: goldCol),
               title: const Text('سجل أخطائي'),
               subtitle: const Text('مراجعة الكلمات المتعثرة في التسميع'),
               onTap: () {
@@ -117,7 +119,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
               },
             ),
             ListTile(
-              leading: const Icon(Icons.quiz_rounded, color: Color(0xFF1565C0)),
+              leading: Icon(Icons.quiz_rounded, color: goldCol),
               title: const Text('اختبر حفظك'),
               subtitle: const Text('توليد مسابقات قرآنية أوفلاين'),
               onTap: () {
@@ -126,7 +128,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
               },
             ),
             ListTile(
-              leading: const Icon(Icons.mic_rounded, color: Color(0xFF2E7D32)),
+              leading: Icon(Icons.mic_rounded, color: goldCol),
               title: const Text('التسميع بالصوت'),
               subtitle: const Text('سمّع سورة أو جزءاً، والآيات تظهر كلمة كلمة'),
               onTap: () {
@@ -135,7 +137,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
               },
             ),
             ListTile(
-              leading: const Icon(Icons.calendar_month_rounded, color: Color(0xFF6A1B9A)),
+              leading: Icon(Icons.calendar_month_rounded, color: goldCol),
               title: const Text('الاختبار اليومي'),
               subtitle: const Text('مراجعة الأخطاء المستحقة بالتكرار المتباعد'),
               onTap: () {
@@ -162,6 +164,41 @@ class _HomeShellState extends ConsumerState<HomeShell> {
               },
             ),
             const Divider(),
+            // حجم الخط العام (البند 9): يُطبَّق فوراً على كل التطبيق
+            // (القرآن والقصص والأذكار وكل الشاشات) ويُحفظ في
+            // SharedPreferences عبر fontScaleProvider.
+            ListTile(
+              leading: Icon(Icons.format_size_rounded, color: goldCol),
+              title: const Text('حجم الخط', style: TextStyle(fontWeight: FontWeight.bold)),
+              subtitle: const Text('يطبّق على القرآن والقصص والأذكار وكل الشاشات'),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: AppFontSize.values.map((size) {
+                  final selected = fontSize == size;
+                  return ChoiceChip(
+                    label: Text(
+                      size.label,
+                      style: TextStyle(
+                        fontWeight: selected ? FontWeight.bold : FontWeight.normal,
+                        color: selected ? primaryCol : null,
+                      ),
+                    ),
+                    selected: selected,
+                    selectedColor: primaryCol.withValues(alpha: 0.18),
+                    side: BorderSide(
+                      color: selected ? primaryCol : AndalusianPalette.border(isDark),
+                    ),
+                    onSelected: (_) =>
+                        ref.read(fontScaleProvider.notifier).setSize(size),
+                  );
+                }).toList(),
+              ),
+            ),
+            const Divider(),
             ListTile(
               leading: Icon(Icons.info_outline_rounded, color: primaryCol),
               title: const Text('عن المطور', style: TextStyle(fontWeight: FontWeight.bold)),
@@ -177,22 +214,17 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       body: IndexedStack(
         index: _index,
         children: const [
-          PrayerTimesScreen(),
           QuranHomeScreen(),
           IslamicLibraryScreen(),
           AdhkarListScreen(),
           HifzHubScreen(),
+          PrayerTimesScreen(),
         ],
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _index,
         onDestinationSelected: (i) => setState(() => _index = i),
         destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.access_time_outlined),
-            selectedIcon: Icon(Icons.access_time_filled),
-            label: 'الصلاة',
-          ),
           NavigationDestination(
             icon: Icon(Icons.menu_book_outlined),
             selectedIcon: Icon(Icons.menu_book_rounded),
@@ -212,6 +244,11 @@ class _HomeShellState extends ConsumerState<HomeShell> {
             icon: Icon(Icons.psychology_outlined),
             selectedIcon: Icon(Icons.psychology_rounded),
             label: 'الحفظ',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.access_time_outlined),
+            selectedIcon: Icon(Icons.access_time_filled),
+            label: 'الصلاة',
           ),
         ],
       ),

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 
 import '../../../../app/theme/app_theme.dart';
+import '../../../../app/widgets/miqat_widgets.dart';
 import 'package:miqat/features/quran/domain/quran_text.dart';
 import '../../data/prophet_stories_service.dart';
 import '../../domain/prophet_story_models.dart';
@@ -25,6 +26,11 @@ class _ProphetStoryScreenState extends State<ProphetStoryScreen> {
   bool _isLoading = true;
   ProphetDetail? _detail;
 
+  // وضع القراءة الغامر: أزرار التحكم تختفي معظم الوقت.
+  bool _controlsVisible = true;
+  Timer? _hideTimer;
+  late final ScrollController _scrollController;
+
   late final FlutterTts _flutterTts;
   bool _isTtsPlaying = false;
   bool _isTtsPaused = false;
@@ -36,8 +42,53 @@ class _ProphetStoryScreenState extends State<ProphetStoryScreen> {
   @override
   void initState() {
     super.initState();
+    _scrollController = ScrollController();
+    _scrollController.addListener(_onScroll);
     _initTts();
     _loadStory();
+    // تظهر الأزرار عند الفتح ثم تختفي تلقائياً بعد ٣ ثوانٍ دون تفاعل.
+    _startHideTimer();
+  }
+
+  /// يبدأ (أو يعيد) عدّاد الإخفاء التلقائي: ٣ ثوانٍ دون تفاعل ثم تُخفى الأزرار.
+  void _startHideTimer() {
+    _hideTimer?.cancel();
+    _hideTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted && _controlsVisible) {
+        setState(() => _controlsVisible = false);
+      }
+    });
+  }
+
+  /// يُظهر الأزرار ويعيد عدّاد الإخفاء.
+  void _showControls() {
+    if (!_controlsVisible) {
+      setState(() => _controlsVisible = true);
+    }
+    _startHideTimer();
+  }
+
+  /// ضغطة على نص القصة: إظهار الأزرار إن كانت مخفية، وإخفاؤها إن كانت ظاهرة.
+  void _toggleControls() {
+    if (_controlsVisible) {
+      _hideTimer?.cancel();
+      setState(() => _controlsVisible = false);
+    } else {
+      _showControls();
+    }
+  }
+
+  /// عند التمرير للقراءة تبقى الأزرار مخفية.
+  void _onScroll() {
+    if (_controlsVisible) {
+      _hideTimer?.cancel();
+      setState(() => _controlsVisible = false);
+    }
+  }
+
+  /// أي ضغطة على زر من الأزرار الظاهرة تعيد عدّاد الإخفاء من جديد.
+  void _onPointerDown() {
+    if (_controlsVisible) _startHideTimer();
   }
 
   void _initTts() {
@@ -120,6 +171,8 @@ class _ProphetStoryScreenState extends State<ProphetStoryScreen> {
 
   @override
   void dispose() {
+    _hideTimer?.cancel();
+    _scrollController.dispose();
     _flutterTts.stop();
     super.dispose();
   }
@@ -370,7 +423,15 @@ class _ProphetStoryScreenState extends State<ProphetStoryScreen> {
         : null;
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: _controlsVisible
+          ? AppBar(
+        // زر رجوع أكبر وأسهل ضغطاً: منطقة لمس أوسع وأيقونة أكبر.
+        leadingWidth: 56,
+        leading: IconButton(
+          tooltip: 'رجوع',
+          icon: const Icon(Icons.arrow_back, size: 28),
+          onPressed: () => Navigator.of(context).maybePop(),
+        ),
         title: Text(
           widget.prophet.nameAr,
           style: const TextStyle(fontFamily: 'Amiri', fontWeight: FontWeight.bold),
@@ -384,13 +445,17 @@ class _ProphetStoryScreenState extends State<ProphetStoryScreen> {
                 _isTtsPlaying ? Icons.record_voice_over : Icons.record_voice_over_outlined,
                 color: _isTtsPlaying ? const Color(0xFFC5A059) : null,
               ),
-              onPressed: () => _toggleTtsForChapter(currentChapter),
+              onPressed: () {
+                _startHideTimer();
+                _toggleTtsForChapter(currentChapter);
+              },
             ),
           // Toggle Adult / Kids mode
           IconButton(
             tooltip: _isKidsMode ? 'التبديل للقراءة المفصلة' : 'التبديل للقصة المبسطة',
             icon: Icon(_isKidsMode ? Icons.child_care : Icons.menu_book),
             onPressed: () {
+              _startHideTimer();
               _stopTts();
               setState(() {
                 _isKidsMode = !_isKidsMode;
@@ -409,44 +474,83 @@ class _ProphetStoryScreenState extends State<ProphetStoryScreen> {
           // Font size decrease
           IconButton(
             icon: const Icon(Icons.text_decrease),
-            onPressed: _fontSize > 14 ? () => setState(() => _fontSize -= 2) : null,
+            onPressed: _fontSize > 14
+                ? () {
+                    _startHideTimer();
+                    setState(() => _fontSize -= 2);
+                  }
+                : null,
           ),
           // Font size increase
           IconButton(
             icon: const Icon(Icons.text_increase),
-            onPressed: _fontSize < 28 ? () => setState(() => _fontSize += 2) : null,
+            onPressed: _fontSize < 28
+                ? () {
+                    _startHideTimer();
+                    setState(() => _fontSize += 2);
+                  }
+                : null,
           ),
           const ThemeToggleButton(),
         ],
-      ),
+      )
+          : null,
       bottomNavigationBar: (currentChapter != null && (_isTtsPlaying || _isTtsPaused))
           ? _buildTtsBar(currentChapter)
           : null,
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : _detail == null || chapters.isEmpty
-              ? const Center(child: Text('لا توجد فصول متاحة لهذه القصة'))
-              : Column(
-                  children: [
-                    _buildModeBanner(),
-                    _buildChaptersBar(chapters),
-                    Expanded(
-                      child: SingleChildScrollView(
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            if (currentChapter != null) ...[
-                              _buildChapterCard(currentChapter, chapters.length),
-                              const SizedBox(height: 16),
-                              _buildNavigationButtons(chapters.length),
-                            ],
-                          ],
+      body: Listener(
+        onPointerDown: (_) => _onPointerDown(),
+        child: GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          // ضغطة واحدة على نص القصة تُظهر الأزرار أو تُخفيها.
+          onTap: _toggleControls,
+          child: _isLoading
+              ? const Center(child: CircularProgressIndicator())
+              : _detail == null || chapters.isEmpty
+                  ? const EmptyState(
+                      icon: Icons.auto_stories_outlined,
+                      title: 'لا توجد فصول متاحة لهذه القصة',
+                      message: 'جرّب قصة نبي آخر من المكتبة الإسلامية.',
+                    )
+                  : Column(
+                      children: [
+                        // شريط الوضع وأزرار الفصول: يختفيان مع الأزرار فيتمدد النص.
+                        AnimatedSize(
+                          duration: const Duration(milliseconds: 250),
+                          alignment: Alignment.topCenter,
+                          child: _controlsVisible
+                              ? Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    _buildModeBanner(),
+                                    _buildChaptersBar(chapters),
+                                  ],
+                                )
+                              : const SizedBox.shrink(),
                         ),
-                      ),
+                        Expanded(
+                          child: SingleChildScrollView(
+                            controller: _scrollController,
+                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                if (currentChapter != null) ...[
+                                  _buildChapterCard(currentChapter, chapters.length),
+                                  const SizedBox(height: 16),
+                                  Visibility(
+                                    visible: _controlsVisible,
+                                    child: _buildNavigationButtons(chapters.length),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
+        ),
+      ),
     );
   }
 
@@ -700,28 +804,35 @@ class _ProphetStoryScreenState extends State<ProphetStoryScreen> {
                     ),
                   ),
                 ),
-                IconButton(
-                  tooltip: _isTtsPlaying ? 'إيقاف القراءة الصوتية' : 'استماع صوتي للفصل',
-                  icon: Icon(
-                    _isTtsPlaying ? Icons.record_voice_over : Icons.record_voice_over_outlined,
-                    size: 22,
-                    color: _isTtsPlaying
-                        ? const Color(0xFFC5A059)
-                        : AndalusianPalette.heading(isDark),
+                // أزرار بطاقة الفصل (الصوت والنسخ) تُخفى مع أزرار التحكم.
+                Visibility(
+                  visible: _controlsVisible,
+                  child: IconButton(
+                    tooltip: _isTtsPlaying ? 'إيقاف القراءة الصوتية' : 'استماع صوتي للفصل',
+                    icon: Icon(
+                      _isTtsPlaying ? Icons.record_voice_over : Icons.record_voice_over_outlined,
+                      size: 22,
+                      color: _isTtsPlaying
+                          ? const Color(0xFFC5A059)
+                          : AndalusianPalette.heading(isDark),
+                    ),
+                    onPressed: () => _toggleTtsForChapter(chapter),
                   ),
-                  onPressed: () => _toggleTtsForChapter(chapter),
                 ),
-                IconButton(
-                  tooltip: 'نسخ الفصل',
-                  icon: Icon(Icons.copy_rounded, size: 20, color: isDark ? AndalusianPalette.darkAccentGold : const Color(0xFF8C6D37)),
-                  onPressed: () {
-                    Clipboard.setData(ClipboardData(
-                      text: '${chapter.titleAr}\n\n${chapter.contentAr}',
-                    ));
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('تم نسخ نص الفصل بنجاح')),
-                    );
-                  },
+                Visibility(
+                  visible: _controlsVisible,
+                  child: IconButton(
+                    tooltip: 'نسخ الفصل',
+                    icon: Icon(Icons.copy_rounded, size: 20, color: isDark ? AndalusianPalette.darkAccentGold : const Color(0xFF8C6D37)),
+                    onPressed: () {
+                      Clipboard.setData(ClipboardData(
+                        text: '${chapter.titleAr}\n\n${chapter.contentAr}',
+                      ));
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('تم نسخ نص الفصل بنجاح')),
+                      );
+                    },
+                  ),
                 ),
               ],
             ),

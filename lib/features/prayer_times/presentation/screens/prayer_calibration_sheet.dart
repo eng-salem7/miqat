@@ -102,11 +102,15 @@ class _PrayerCalibrationSheetState extends ConsumerState<PrayerCalibrationSheet>
     final textPrimary = isDark ? AndalusianPalette.darkTextPrimary : AndalusianPalette.lightTextPrimary;
     final textSecondary = isDark ? AndalusianPalette.darkTextSecondary : AndalusianPalette.lightTextSecondary;
 
-    // Live preview calculation with currently picked settings
+    // Live preview calculation with currently picked settings,
+    // for the currently selected city.
+    final city = ref.watch(prayerCityProvider);
     final previewCalculator = AdhanCalculator(
       method: _selectedMethod,
       madhab: _selectedMadhab,
       minuteAdjustments: _adjustments,
+      latitude: city.latitude,
+      longitude: city.longitude,
     );
     final previewPrayers = previewCalculator.prayersOn(DateTime.now());
 
@@ -167,7 +171,7 @@ class _PrayerCalibrationSheetState extends ConsumerState<PrayerCalibrationSheet>
                         ),
                       ),
                       Text(
-                        'تخصيص طريقة الحساب والتعديل اليدوي بالدقائق لمدينة صنعاء',
+                        'تخصيص طريقة الحساب والتعديل اليدوي بالدقائق (${city.name})',
                         style: TextStyle(
                           fontSize: 11,
                           color: textSecondary,

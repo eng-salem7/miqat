@@ -378,7 +378,7 @@ class _VoiceSearchBottomSheetState extends State<VoiceSearchBottomSheet>
                       child: Text(
                         'النص المنطوق: "$_wordsSpoken"',
                         style: const TextStyle(
-                          fontFamily: 'Amiri',
+                          fontFamily: 'Uthmani',
                           fontSize: 16,
                           fontWeight: FontWeight.bold,
                           color: Color(0xFF0B3D2E),

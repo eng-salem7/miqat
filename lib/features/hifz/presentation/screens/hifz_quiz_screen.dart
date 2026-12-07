@@ -198,7 +198,7 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
                     Expanded(
                       child: Text(
                         q.explanation!,
-                        style: const TextStyle(fontSize: 13, color: Color(0xFF1B2E24), height: 1.4),
+                        style: const TextStyle(fontFamily: 'Uthmani', fontSize: 14, color: Color(0xFF1B2E24), height: 1.6),
                       ),
                     ),
                   ],

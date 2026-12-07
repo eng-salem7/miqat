@@ -1,5 +1,6 @@
 import 'dart:math';
 import 'package:miqat/features/quran/domain/quran_models.dart';
+import 'package:miqat/features/quran/domain/quran_text.dart';
 import 'package:miqat/features/hifz/domain/memorization_models.dart';
 import 'arabic_normalizer.dart';
 
@@ -111,7 +112,7 @@ class QuizGeneratorService {
       ayahNumber: nextAyah.numberInSurah,
       page: nextAyah.page,
       options: options,
-      explanation: 'الآية التالية من ${surah.name} هي الآية رقم (${nextAyah.numberInSurah}).',
+      explanation: 'الآية التالية من ${surah.name} هي الآية رقم (${toArabicDigits(nextAyah.numberInSurah)}).',
     );
   }
 
@@ -153,7 +154,7 @@ class QuizGeneratorService {
       ayahNumber: prevAyah.numberInSurah,
       page: prevAyah.page,
       options: options,
-      explanation: 'الآية السابقة من ${surah.name} هي الآية رقم (${prevAyah.numberInSurah}).',
+      explanation: 'الآية السابقة من ${surah.name} هي الآية رقم (${toArabicDigits(prevAyah.numberInSurah)}).',
     );
   }
 
@@ -187,7 +188,7 @@ class QuizGeneratorService {
       ayahNumber: ayah.numberInSurah,
       page: ayah.page,
       options: options,
-      explanation: 'هذه الآية الكريمة هي الآية رقم (${ayah.numberInSurah}) من ${surah.name}.',
+      explanation: 'هذه الآية الكريمة هي الآية رقم (${toArabicDigits(ayah.numberInSurah)}) من ${surah.name}.',
     );
   }
 
@@ -240,7 +241,7 @@ class QuizGeneratorService {
       ayahNumber: ayah.numberInSurah,
       page: ayah.page,
       options: options,
-      explanation: 'الكلمة الصحيحة هي: "$correctWord" في الآية (${ayah.numberInSurah}) من ${surah.name}.',
+      explanation: 'الكلمة الصحيحة هي: "$correctWord" في الآية (${toArabicDigits(ayah.numberInSurah)}) من ${surah.name}.',
     );
   }
 }

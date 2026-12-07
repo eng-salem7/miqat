@@ -7,6 +7,7 @@ import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_background/just_audio_background.dart';
 
 import 'package:miqat/app/theme/app_theme.dart';
+import 'package:miqat/app/widgets/miqat_widgets.dart';
 import 'package:miqat/core/services/app_audio_service.dart';
 import 'package:miqat/features/quran/domain/quran_text.dart';
 import 'package:miqat/features/hifz/data/mistakes_store.dart';
@@ -109,7 +110,6 @@ class _MistakesLogScreenState extends State<MistakesLogScreen> {
     }
 
     return Scaffold(
-      backgroundColor: const Color(0xFFFDFBF7),
       appBar: AppBar(
         title: const Text('سجل أخطائي في التسميع'),
         backgroundColor: const Color(0xFF0B3D2E),
@@ -415,48 +415,13 @@ class _MistakesLogScreenState extends State<MistakesLogScreen> {
   }
 
   Widget _buildEmptyState() {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Container(
-              padding: const EdgeInsets.all(24),
-              decoration: BoxDecoration(
-                color: const Color(0xFF0B3D2E).withAlpha(15),
-                shape: BoxShape.circle,
-              ),
-              child: const Icon(
-                Icons.check_circle_outline_rounded,
-                size: 64,
-                color: Color(0xFF0B3D2E),
-              ),
-            ),
-            const SizedBox(height: 20),
-            const Text(
-              'ما شاء الله! لا توجد أخطاء مسجلة',
-              style: TextStyle(
-                fontFamily: 'Amiri',
-                fontSize: 20,
-                fontWeight: FontWeight.bold,
-                color: Color(0xFF0B3D2E),
-              ),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'أثناء القراءة في «وضع التسميع»، يمكنك الضغط مطولاً على أي كلمة تعثرت فيها لإضافتها تلقائياً إلى هذا السجل ومراجعتها لاحقاً.',
-              style: TextStyle(
-                fontSize: 14,
-                color: Colors.black54,
-                height: 1.6,
-              ),
-              textAlign: TextAlign.center,
-            ),
-          ],
-        ),
-      ),
+    return EmptyState(
+      icon: Icons.check_circle_outline_rounded,
+      title: 'ما شاء الله! لا توجد أخطاء مسجلة',
+      message:
+          'أثناء القراءة في «وضع التسميع»، يمكنك الضغط مطولاً على أي كلمة تعثرت فيها لإضافتها تلقائياً إلى هذا السجل ومراجعتها لاحقاً.',
+      actionLabel: 'ابدأ التسميع',
+      onAction: () => context.push('/hifz/tasmee'),
     );
   }
 

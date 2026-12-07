@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../../app/theme/app_theme.dart';
+import '../../../../app/widgets/miqat_widgets.dart';
 import 'package:miqat/features/quran/domain/quran_text.dart';
 import '../../data/hadith_service.dart';
 import '../../domain/hadith_models.dart';
@@ -19,6 +20,13 @@ class _HadithReaderScreenState extends State<HadithReaderScreen> {
   bool _isLoading = true;
   HadithCollection? _collection;
   String _searchQuery = '';
+  final _searchController = TextEditingController();
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
   int? _selectedChapterId;
   double _fontSize = 18.0;
 
@@ -71,7 +79,11 @@ class _HadithReaderScreenState extends State<HadithReaderScreen> {
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
           : _collection == null
-              ? const Center(child: Text('لا توجد أحاديث متاحة'))
+              ? const EmptyState(
+                  icon: Icons.menu_book_outlined,
+                  title: 'لا توجد أحاديث متاحة',
+                  message: 'تعذّر تحميل هذه المجموعة، جرّب فتحها لاحقاً.',
+                )
               : Column(
                   children: [
                     _buildHeader(),
@@ -123,6 +135,7 @@ class _HadithReaderScreenState extends State<HadithReaderScreen> {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
       child: TextField(
+        controller: _searchController,
         decoration: InputDecoration(
           hintText: 'ابحث في نصوص الأحاديث الشريفة...',
           prefixIcon: Icon(Icons.search, color: AndalusianPalette.heading(isDark)),
@@ -184,7 +197,6 @@ class _HadithReaderScreenState extends State<HadithReaderScreen> {
   }
 
   Widget _buildHadithList() {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     final filtered = _collection!.hadiths.where((h) {
       if (_selectedChapterId != null && h.chapterId != _selectedChapterId) {
         return false;
@@ -197,11 +209,21 @@ class _HadithReaderScreenState extends State<HadithReaderScreen> {
     }).toList();
 
     if (filtered.isEmpty) {
-      return Center(
-        child: Text(
-          _searchQuery.isNotEmpty ? 'لا توجد نتائج مطابقة لبحثك' : 'لا توجد أحاديث في هذا الباب',
-          style: TextStyle(color: AndalusianPalette.textSecondary(isDark), fontSize: 16),
-        ),
+      return EmptyState(
+        icon: Icons.search_off_rounded,
+        title: _searchQuery.isNotEmpty
+            ? 'لا توجد نتائج مطابقة لبحثك'
+            : 'لا توجد أحاديث في هذا الباب',
+        message: _searchQuery.isNotEmpty
+            ? 'جرّب كلمة أخرى من نص الحديث.'
+            : 'اختر باباً آخر من فصول الكتاب.',
+        actionLabel: _searchQuery.isNotEmpty ? 'مسح البحث' : null,
+        onAction: _searchQuery.isNotEmpty
+            ? () {
+                _searchController.clear();
+                setState(() => _searchQuery = '');
+              }
+            : null,
       );
     }
 

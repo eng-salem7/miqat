@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../domain/memorization_models.dart';
+import 'hifz_activity_store.dart';
 
 /// Lightweight local store for 114 Surahs' memorization statuses using SharedPreferences.
 class MemorizationStore {
@@ -44,6 +45,10 @@ class MemorizationStore {
     _cache ??= await getAllStatuses();
     _cache![surahNumber] = status;
     changeNotifier.value++;
+    // تحديث حالة الحفظ نشاطُ حفظ يُسجَّل في تقويم الالتزام.
+    if (status != MemorizationStatus.unmemorized) {
+      await HifzActivityStore.instance.recordActivity(ayahs: 1);
+    }
   }
 
   /// Batch update multiple Surahs (e.g. marking an entire Juz as mastered).
@@ -56,6 +61,9 @@ class MemorizationStore {
       _cache![num] = status;
     }
     changeNotifier.value++;
+    if (status != MemorizationStatus.unmemorized) {
+      await HifzActivityStore.instance.recordActivity(ayahs: 1);
+    }
   }
 
   /// Calculates statistical metrics for Module 1.

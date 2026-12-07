@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../data/quran_bookmark_store.dart';
 import '../../data/quran_repository.dart';
+import '../../data/reading_progress_store.dart';
 import '../../domain/quran_models.dart';
 
 final quranRepositoryProvider = Provider<QuranRepository>((ref) => QuranRepository());
@@ -30,6 +31,29 @@ class LastReadPageNotifier extends StateNotifier<int?> {
     if (state == page) return;
     state = page;
     await _store.saveLastReadPage(page);
+  }
+}
+
+/// Pages of the Mushaf the user has opened (for per-surah/juz progress).
+/// Loaded from SharedPreferences; empty until the first page is read.
+final readingProgressProvider =
+    StateNotifierProvider<ReadingProgressNotifier, Set<int>>(
+  (ref) => ReadingProgressNotifier(),
+);
+
+class ReadingProgressNotifier extends StateNotifier<Set<int>> {
+  ReadingProgressNotifier() : super(const <int>{}) {
+    _load();
+  }
+
+  Future<void> _load() async {
+    state = await ReadingProgressStore.load();
+  }
+
+  Future<void> markRead(int page) async {
+    if (state.contains(page)) return;
+    state = {...state, page};
+    await ReadingProgressStore.save(state);
   }
 }
 

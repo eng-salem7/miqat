@@ -1,20 +1,23 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../app/theme/app_theme.dart';
+import '../../../../app/widgets/miqat_widgets.dart';
+import '../../../../core/services/resume_store.dart';
 import '../../data/comprehensive_adhkar_data.dart';
 import '../../domain/adhkar_models.dart';
 import '../../../tasbeeh/presentation/screens/tasbeeh_screen.dart';
 import 'adhkar_reading_screen.dart';
 
 /// Shows categories of Adhkar with quick navigation to specific reading sessions.
-class AdhkarListScreen extends StatefulWidget {
+class AdhkarListScreen extends ConsumerStatefulWidget {
   const AdhkarListScreen({super.key});
 
   @override
-  State<AdhkarListScreen> createState() => _AdhkarListScreenState();
+  ConsumerState<AdhkarListScreen> createState() => _AdhkarListScreenState();
 }
 
-class _AdhkarListScreenState extends State<AdhkarListScreen> {
+class _AdhkarListScreenState extends ConsumerState<AdhkarListScreen> {
   final TextEditingController _searchController = TextEditingController();
   String _query = '';
 
@@ -33,7 +36,6 @@ class _AdhkarListScreenState extends State<AdhkarListScreen> {
           }).toList();
 
     return Scaffold(
-      backgroundColor: const Color(0xFFFBF8F1),
       appBar: AppBar(
         title: const FittedBox(
           fit: BoxFit.scaleDown,
@@ -161,11 +163,11 @@ class _AdhkarListScreenState extends State<AdhkarListScreen> {
                   fillColor: Colors.white,
                   contentPadding: const EdgeInsets.symmetric(horizontal: 16),
                   border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: BorderRadius.circular(16),
                     borderSide: const BorderSide(color: Color(0xFFC5A059)),
                   ),
                   enabledBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: BorderRadius.circular(16),
                     borderSide: BorderSide(color: const Color(0xFFC5A059).withAlpha(100)),
                   ),
                 ),
@@ -175,7 +177,18 @@ class _AdhkarListScreenState extends State<AdhkarListScreen> {
 
             // Categories List
             Expanded(
-              child: ListView.separated(
+              child: filteredCategories.isEmpty
+                  ? EmptyState(
+                      icon: Icons.search_off_rounded,
+                      title: 'لا توجد أقسام مطابقة',
+                      message: 'جرّب كلمة بحث أخرى من أسماء أقسام الأذكار.',
+                      actionLabel: 'مسح البحث',
+                      onAction: () {
+                        _searchController.clear();
+                        setState(() => _query = '');
+                      },
+                    )
+                  : ListView.separated(
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                 itemCount: filteredCategories.length,
                 separatorBuilder: (_, __) => const SizedBox(height: 12),
@@ -187,6 +200,10 @@ class _AdhkarListScreenState extends State<AdhkarListScreen> {
                     category: cat,
                     itemCount: count,
                     onTap: () {
+                      ref.read(resumeProvider.notifier).saveDhikr(
+                            categoryId: cat.id,
+                            title: cat.title,
+                          );
                       Navigator.push(
                         context,
                         MaterialPageRoute(

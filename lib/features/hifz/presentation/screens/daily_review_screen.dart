@@ -7,6 +7,7 @@ import 'package:miqat/features/quran/domain/quran_text.dart';
 import 'package:miqat/features/quran/presentation/providers/quran_providers.dart';
 import 'package:miqat/features/hifz/data/daily_review_service.dart';
 import 'package:miqat/features/hifz/data/daily_review_store.dart';
+import 'package:miqat/features/hifz/data/hifz_activity_store.dart';
 import 'package:miqat/features/hifz/data/mistakes_store.dart';
 import 'package:miqat/features/hifz/domain/memorization_models.dart';
 
@@ -132,13 +133,14 @@ class _DailyReviewScreenState extends ConsumerState<DailyReviewScreen> {
       total: _questions.length,
       score: _score,
     );
+    // سجّل نشاط اليوم في تقويم الالتزام (آية لكل سؤال).
+    await HifzActivityStore.instance.recordActivity(ayahs: _questions.length);
     if (mounted) setState(() => _finished = true);
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFFDFBF7),
       appBar: AppBar(
         title: const Text('الاختبار اليومي'),
         backgroundColor: const Color(0xFF0B3D2E),
@@ -366,9 +368,10 @@ class _DailyReviewScreenState extends ConsumerState<DailyReviewScreen> {
                       child: Text(
                         q.explanation!,
                         style: const TextStyle(
-                            fontSize: 13,
+                            fontFamily: 'Uthmani',
+                            fontSize: 14,
                             color: Color(0xFF1B2E24),
-                            height: 1.4),
+                            height: 1.6),
                       ),
                     ),
                   ],

@@ -1958,7 +1958,7 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
               style: TextStyle(
                   fontSize: 12,
                   color: AndalusianPalette.textSecondary(isDark),
-                  fontFamily: 'Amiri'),
+                  fontFamily: 'Uthmani'),
             ),
           ),
         Expanded(

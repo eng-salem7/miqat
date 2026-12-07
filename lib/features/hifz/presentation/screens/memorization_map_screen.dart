@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'package:miqat/app/theme/app_theme.dart';
+import 'package:miqat/app/widgets/miqat_widgets.dart';
 import 'package:miqat/features/quran/domain/quran_models.dart';
 import 'package:miqat/features/quran/domain/quran_text.dart';
 import 'package:miqat/features/quran/presentation/providers/quran_providers.dart';
@@ -162,11 +163,15 @@ class _MemorizationMapScreenState extends ConsumerState<MemorizationMapScreen> {
         // 114 Surahs Grid
         Expanded(
           child: filteredSurahs.isEmpty
-              ? const Center(
-                  child: Text(
-                    'لا توجد سور مطابقة للفلاتر المحددة',
-                    style: TextStyle(color: Colors.black54),
-                  ),
+              ? EmptyState(
+                  icon: Icons.search_off_rounded,
+                  title: 'لا توجد سور مطابقة',
+                  message: 'غيّر الفلاتر المحددة (الحالة أو الجزء) لعرض السور.',
+                  actionLabel: 'عرض كل السور',
+                  onAction: () => setState(() {
+                    _statusFilter = null;
+                    _juzFilter = null;
+                  }),
                 )
               : GridView.builder(
                   padding: const EdgeInsets.all(12),

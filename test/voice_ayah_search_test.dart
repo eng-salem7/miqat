@@ -62,7 +62,7 @@ void main() {
       expect(hits.first.ayah.numberInSurah, 2);
       expect(hits.first.score, 100);
       expect(hits.first.coverage, 1);
-      expect(hits.first.mushafPosition, contains('صفحة 1'));
+      expect(hits.first.mushafPosition, contains('صفحة ١'));
     });
 
     test('partial words still find the ayah', () {
@@ -78,7 +78,7 @@ void main() {
       expect(hits.first.surah.number, 112);
       expect(hits.first.juz, 30);
       expect(hits.first.page, 604);
-      expect(hits.first.mushafPosition, contains('الجزء 30'));
+      expect(hits.first.mushafPosition, contains('الجزء ٣٠'));
     });
 
     test('unrelated query returns nothing', () {

@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../../app/theme/app_theme.dart';
+import '../../../../app/widgets/miqat_widgets.dart';
+import '../../../../core/services/resume_store.dart';
 import 'package:miqat/features/quran/domain/quran_text.dart';
 
 import '../../data/hadith_service.dart';
@@ -58,7 +61,14 @@ class _IslamicLibraryScreenState extends ConsumerState<IslamicLibraryScreen>
           'المكتبة الإسلامية الشاملة',
           style: TextStyle(fontFamily: 'Amiri', fontWeight: FontWeight.bold),
         ),
-        actions: const [ThemeToggleButton()],
+        actions: [
+          IconButton(
+            tooltip: 'بحث موحّد: القرآن والأذكار والمكتبة',
+            icon: const Icon(Icons.search_rounded),
+            onPressed: () => context.push('/search'),
+          ),
+          const ThemeToggleButton(),
+        ],
         bottom: TabBar(
           controller: _tabController,
           isScrollable: false,
@@ -163,7 +173,13 @@ class _ProphetStoriesTab extends StatelessWidget {
         }).toList();
 
         if (filtered.isEmpty) {
-          return const Center(child: Text('لا توجد قصص مطابقة'));
+          return EmptyState(
+            icon: Icons.auto_stories_outlined,
+            title: 'لا توجد قصص مطابقة',
+            message: searchQuery.isEmpty
+                ? 'لا توجد قصص متاحة حالياً.'
+                : 'جرّب كلمة بحث أخرى من اسم النبي أو ملخص قصته.',
+          );
         }
 
         return ListView.separated(
@@ -180,23 +196,28 @@ class _ProphetStoriesTab extends StatelessWidget {
   }
 }
 
-class _ProphetCard extends StatelessWidget {
+class _ProphetCard extends ConsumerWidget {
   const _ProphetCard({required this.prophet});
 
   final ProphetItem prophet;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     return Card(
       elevation: 2,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(16),
         side: BorderSide(color: const Color(0xFFC5A059).withAlpha(90)),
       ),
       child: InkWell(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(16),
         onTap: () {
+          ref.read(resumeProvider.notifier).saveStory(
+                kind: 'prophet',
+                id: prophet.id,
+                title: prophet.nameAr,
+              );
           Navigator.push(
             context,
             MaterialPageRoute(
@@ -294,6 +315,14 @@ class _HadithCollectionsTab extends StatelessWidget {
     final forties = collections.where((c) => c.category == 'forties').toList();
     final sahihs = collections.where((c) => c.category == 'sahih').toList();
 
+    if (collections.isEmpty) {
+      return const EmptyState(
+        icon: Icons.menu_book_outlined,
+        title: 'لا توجد مجموعات مطابقة',
+        message: 'جرّب كلمة بحث أخرى من اسم الكتاب أو مؤلفه.',
+      );
+    }
+
     return ListView(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       children: [
@@ -358,7 +387,7 @@ class _HadithCollectionCard extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 10),
       elevation: 2,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(16),
         side: BorderSide(color: const Color(0xFFC5A059).withAlpha(80)),
       ),
       child: ListTile(
@@ -465,7 +494,13 @@ class _NamesOfAllahTab extends StatelessWidget {
               ),
             ),
             Expanded(
-              child: GridView.builder(
+              child: filtered.isEmpty
+                  ? const EmptyState(
+                      icon: Icons.search_off_rounded,
+                      title: 'لا توجد أسماء مطابقة',
+                      message: 'جرّب كلمة بحث أخرى من الاسم أو معناه.',
+                    )
+                  : GridView.builder(
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
                 gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
                   maxCrossAxisExtent: 130,
@@ -486,11 +521,11 @@ class _NamesOfAllahTab extends StatelessWidget {
                         ),
                       );
                     },
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: BorderRadius.circular(16),
                     child: Container(
                       decoration: BoxDecoration(
                         color: AndalusianPalette.card(isDark),
-                        borderRadius: BorderRadius.circular(14),
+                        borderRadius: BorderRadius.circular(16),
                         border: Border.all(
                           color: const Color(0xFFC5A059).withAlpha(100),
                           width: 1.2,
@@ -547,7 +582,6 @@ class _ContentListView extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     final asyncList = ref.watch(islamicContentListProvider(category));
 
     return asyncList.when(
@@ -581,11 +615,12 @@ class _ContentListView extends ConsumerWidget {
               }).toList();
 
         if (filtered.isEmpty) {
-          return Center(
-            child: Text(
-              searchQuery.isEmpty ? 'لا يوجد محتوى متوفر حالياً' : 'لا توجد نتائج مطابقة',
-              style: TextStyle(fontSize: 16, color: AndalusianPalette.textSecondary(isDark)),
-            ),
+          return EmptyState(
+            icon: Icons.auto_stories_outlined,
+            title: searchQuery.isEmpty ? 'لا يوجد محتوى متوفر حالياً' : 'لا توجد نتائج مطابقة',
+            message: searchQuery.isEmpty
+                ? 'ستظهر القصص الإسلامية هنا عند توفرها.'
+                : 'جرّب كلمة بحث أخرى من عنوان القصة أو نصها.',
           );
         }
 
@@ -603,25 +638,30 @@ class _ContentListView extends ConsumerWidget {
   }
 }
 
-class _StoryCard extends StatelessWidget {
+class _StoryCard extends ConsumerWidget {
   const _StoryCard({required this.item});
 
   final IslamicContent item;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final hasAudio = item.audioUrl != null && item.audioUrl!.isNotEmpty;
 
     return Card(
       elevation: 2,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(16),
         side: BorderSide(color: const Color(0xFFC5A059).withAlpha(80)),
       ),
       child: InkWell(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(16),
         onTap: () {
+          ref.read(resumeProvider.notifier).saveStory(
+                kind: 'islamic',
+                id: item.id,
+                title: item.title,
+              );
           Navigator.push(
             context,
             MaterialPageRoute(

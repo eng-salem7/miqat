@@ -13,6 +13,10 @@ class NotificationService {
 
   static const String adhanChannelId = 'miqat_adhan_channel_v3';
   static const String reminderChannelId = 'post_prayer_channel';
+  static const String reviewChannelId = 'hifz_review_channel';
+
+  /// معرّف إشعار تذكير المراجعة اليومي.
+  static const int dailyReviewReminderId = 9001;
 
   final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
   bool _ready = false;
@@ -63,6 +67,18 @@ class NotificationService {
         importance: Importance.low,
         playSound: false,
         enableVibration: false,
+      ),
+    );
+
+    // Channel 3: Daily Hifz Review Reminder (default sound)
+    await android?.createNotificationChannel(
+      const AndroidNotificationChannel(
+        reviewChannelId,
+        'تذكير مراجعة الحفظ',
+        description: 'تذكير يومي بالآيات المستحقة للمراجعة قبل نسيانها',
+        importance: Importance.high,
+        playSound: true,
+        enableVibration: true,
       ),
     );
 
@@ -291,6 +307,62 @@ class NotificationService {
       const NotificationDetails(android: androidDetails),
       payload: AppConstants.adhkarRoute,
     );
+  }
+
+  /// يجدول تذكيراً يومياً بمراجعة الحفظ في [hour]:[minute]
+  /// (افتراضي ٢٠:٠٠)، يتكرر كل يوم. الضغط عليه يفتح الاختبار اليومي.
+  Future<void> scheduleDailyReviewReminder({
+    int hour = 20,
+    int minute = 0,
+  }) async {
+    if (kIsWeb) return;
+    final now = tz.TZDateTime.now(tz.local);
+    var scheduled = tz.TZDateTime(tz.local, now.year, now.month, now.day, hour, minute);
+    if (!scheduled.isAfter(now)) {
+      scheduled = scheduled.add(const Duration(days: 1));
+    }
+
+    const androidDetails = AndroidNotificationDetails(
+      reviewChannelId,
+      'تذكير مراجعة الحفظ',
+      channelDescription: 'تذكير يومي بالآيات المستحقة للمراجعة قبل نسيانها',
+      importance: Importance.high,
+      priority: Priority.high,
+      playSound: true,
+      enableVibration: true,
+    );
+
+    try {
+      await _plugin.zonedSchedule(
+        dailyReviewReminderId,
+        'وقت مراجعة الحفظ',
+        'لديك آيات قرب وقت مراجعتها قبل نسيانها — راجعها الآن',
+        scheduled,
+        const NotificationDetails(android: androidDetails),
+        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+        matchDateTimeComponents: DateTimeComponents.time,
+        payload: '/hifz/daily-review',
+      );
+    } catch (e) {
+      debugPrint('Review reminder exact scheduling failed, falling back: $e');
+      try {
+        await _plugin.zonedSchedule(
+          dailyReviewReminderId,
+          'وقت مراجعة الحفظ',
+          'لديك آيات قرب وقت مراجعتها قبل نسيانها — راجعها الآن',
+          scheduled,
+          const NotificationDetails(android: androidDetails),
+          androidScheduleMode: AndroidScheduleMode.inexact,
+          matchDateTimeComponents: DateTimeComponents.time,
+          payload: '/hifz/daily-review',
+        );
+      } catch (_) {}
+    }
+  }
+
+  /// يلغي تذكير المراجعة اليومي.
+  Future<void> cancelDailyReviewReminder() async {
+    await cancel(dailyReviewReminderId);
   }
 
   Future<void> cancel(int id) async {

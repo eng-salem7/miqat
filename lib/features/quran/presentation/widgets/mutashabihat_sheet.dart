@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../../app/widgets/miqat_widgets.dart';
 import '../../data/mutashabihat_service.dart';
 import '../../domain/quran_models.dart';
 import '../../domain/quran_text.dart';
@@ -146,15 +147,10 @@ class MutashabihatSheet extends StatelessWidget {
                   }
                   final similars = snapshot.data ?? const <SimilarAyah>[];
                   if (similars.isEmpty) {
-                    return const Center(
-                      child: Padding(
-                        padding: EdgeInsets.symmetric(vertical: 36),
-                        child: Text(
-                          'لا توجد آيات متشابهة لهذه الآية',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(fontSize: 15),
-                        ),
-                      ),
+                    return const EmptyState(
+                      icon: Icons.copy_all_rounded,
+                      title: 'لا توجد آيات متشابهة لهذه الآية',
+                      message: 'هذه الآية فريدة في لفظها، جرّب آية أخرى.',
                     );
                   }
                   return ListView.separated(

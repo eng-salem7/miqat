@@ -1,5 +1,6 @@
 import 'arabic_normalizer.dart';
 import '../../quran/domain/quran_models.dart';
+import '../../quran/domain/quran_text.dart';
 
 /// نتيجة بحث صوتي واحدة عن آية، مع درجة مطابقة.
 class VoiceAyahSearchHit {
@@ -24,7 +25,7 @@ class VoiceAyahSearchHit {
 
   /// موضع الآية في المصحف كما يُعرض للمستخدم.
   String get mushafPosition =>
-      '${surah.name} · الآية ${ayah.numberInSurah} · الجزء $juz · صفحة $page';
+      '${surah.name} · الآية ${toArabicDigits(ayah.numberInSurah)} · الجزء ${toArabicDigits(juz)} · صفحة ${toArabicDigits(page)}';
 }
 
 /// بحث صوتي عن الآيات — خالص (Pure Dart) بلا اعتماد على Flutter.

@@ -5,6 +5,9 @@ import 'package:go_router/go_router.dart';
 import 'package:miqat/app/theme/app_theme.dart';
 import 'package:miqat/features/quran/domain/quran_text.dart';
 import 'package:miqat/features/quran/presentation/providers/quran_providers.dart';
+import 'package:miqat/core/services/notification_service.dart';
+import 'package:miqat/features/hifz/data/daily_review_store.dart';
+import 'package:miqat/features/hifz/data/hifz_activity_store.dart';
 import 'package:miqat/features/hifz/data/memorization_store.dart';
 import 'package:miqat/features/hifz/data/mistakes_store.dart';
 import 'package:miqat/features/hifz/domain/memorization_models.dart';
@@ -25,10 +28,15 @@ class HifzHubScreen extends ConsumerStatefulWidget {
 class _HifzHubScreenState extends ConsumerState<HifzHubScreen> {
   final MemorizationStore _memStore = MemorizationStore.instance;
   final MistakesStore _mistakesStore = MistakesStore.instance;
+  final HifzActivityStore _activityStore = HifzActivityStore.instance;
 
   Map<int, MemorizationStatus> _statuses = {};
   int _mistakesCount = 0;
   int _dueMistakesCount = 0;
+  List<HifzMistake> _dueMistakes = [];
+  int _upcomingMistakesCount = 0;
+  bool _reviewReminderEnabled = false;
+  HifzActivityStats? _activityStats;
   bool _isLoading = true;
 
   @override
@@ -37,24 +45,44 @@ class _HifzHubScreenState extends ConsumerState<HifzHubScreen> {
     _loadData();
     _memStore.changeNotifier.addListener(_loadData);
     _mistakesStore.countNotifier.addListener(_loadMistakesCount);
+    _activityStore.changeNotifier.addListener(_loadData);
   }
 
   @override
   void dispose() {
     _memStore.changeNotifier.removeListener(_loadData);
     _mistakesStore.countNotifier.removeListener(_loadMistakesCount);
+    _activityStore.changeNotifier.removeListener(_loadData);
     super.dispose();
   }
 
   Future<void> _loadData() async {
     final map = await _memStore.getAllStatuses();
-    final count = (await _mistakesStore.getMistakes()).length;
-    final dueCount = (await _mistakesStore.dueMistakes()).length;
+    final allMistakes = await _mistakesStore.getMistakes();
+    final due = await _mistakesStore.dueMistakes();
+    final today = DateTime.now();
+    final todayDay = DateTime(today.year, today.month, today.day);
+    var upcoming = 0;
+    for (final m in allMistakes) {
+      final next = m.nextReviewAt;
+      if (m.consecutiveCorrect < 3 &&
+          next != null &&
+          DateTime(next.year, next.month, next.day).isAfter(todayDay)) {
+        upcoming++;
+      }
+    }
+    final activity = await _activityStore.getStats();
+    final reminderEnabled =
+        await DailyReviewStore.instance.reviewReminderEnabled();
     if (mounted) {
       setState(() {
         _statuses = map;
-        _mistakesCount = count;
-        _dueMistakesCount = dueCount;
+        _mistakesCount = allMistakes.length;
+        _dueMistakes = due;
+        _dueMistakesCount = due.length;
+        _upcomingMistakesCount = upcoming;
+        _activityStats = activity;
+        _reviewReminderEnabled = reminderEnabled;
         _isLoading = false;
       });
     }
@@ -77,7 +105,6 @@ class _HifzHubScreenState extends ConsumerState<HifzHubScreen> {
     final double percent = stats['percent'] as double? ?? 0.0;
 
     return Scaffold(
-      backgroundColor: const Color(0xFFFDFBF7),
       appBar: AppBar(
         title: const FittedBox(
           fit: BoxFit.scaleDown,
@@ -113,6 +140,16 @@ class _HifzHubScreenState extends ConsumerState<HifzHubScreen> {
                   children: [
                     // Overview Hero Card
                     _buildOverviewCard(mastered, reviewing, unmemorized, percent),
+
+                    const SizedBox(height: 16),
+
+                    // تقويم الالتزام (streak) + الهدف اليومي
+                    _buildStreakCard(),
+
+                    const SizedBox(height: 16),
+
+                    // تذكير المراجعة الذكي (الآيات المستحقة قبل نسيانها)
+                    _buildSmartReviewCard(),
 
                     const SizedBox(height: 16),
 
@@ -381,6 +418,493 @@ class _HifzHubScreenState extends ConsumerState<HifzHubScreen> {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  /// تقويم الالتزام: أيام متتالية + إجمالي الأيام + حلقة الهدف
+  /// اليومي + شبكة آخر ٢٨ يوماً. الأرقام بالأرقام المشرقية.
+  Widget _buildStreakCard() {
+    final stats = _activityStats;
+    if (stats == null) return const SizedBox.shrink();
+    final now = DateTime.now();
+    // آخر ٢٨ يوماً: من الأقدم (يمين) إلى اليوم (يسار في RTL).
+    final last28 = List.generate(
+      28,
+      (i) => DateTime(now.year, now.month, now.day - (27 - i)),
+    );
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFE5D4A3), width: 1.0),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFF6D00).withAlpha(20),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Icon(
+                  Icons.local_fire_department_rounded,
+                  color: Color(0xFFFF6D00),
+                  size: 22,
+                ),
+              ),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Text(
+                  'تقويم الالتزام',
+                  style: TextStyle(
+                    fontFamily: 'Amiri',
+                    fontSize: 17,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF0B3D2E),
+                  ),
+                ),
+              ),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFF6D00).withAlpha(15),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                      color: const Color(0xFFFF6D00).withAlpha(50)),
+                ),
+                child: Text(
+                  stats.currentStreak > 0
+                      ? '${toArabicDigits(stats.currentStreak)} أيام متتالية'
+                      : 'ابدأ التزامك اليوم',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFFE65100),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              // حلقة الهدف اليومي
+              SizedBox(
+                width: 72,
+                height: 72,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    SizedBox.expand(
+                      child: CircularProgressIndicator(
+                        value: stats.todayProgress,
+                        strokeWidth: 7,
+                        backgroundColor: Colors.grey[200],
+                        valueColor: AlwaysStoppedAnimation<Color>(
+                          stats.goalReached
+                              ? const Color(0xFF2E7D32)
+                              : const Color(0xFFC5A059),
+                        ),
+                      ),
+                    ),
+                    Text(
+                      '${toArabicDigits(stats.todayAyahs)}/${toArabicDigits(stats.dailyGoal)}',
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF0B3D2E),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      stats.goalReached
+                          ? 'أحسنت! حققت هدف اليوم'
+                          : 'هدف اليوم: ${toArabicDigits(stats.dailyGoal)} آيات حفظ أو مراجعة',
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF0B3D2E),
+                        height: 1.5,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'أنجزت اليوم ${toArabicDigits(stats.todayAyahs)} آيات · إجمالي أيام الالتزام ${toArabicDigits(stats.totalDays)} يوماً',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: Color(0xFF555555),
+                        height: 1.5,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    InkWell(
+                      onTap: _showGoalDialog,
+                      borderRadius: BorderRadius.circular(8),
+                      child: const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 2),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.edit_rounded,
+                                size: 15, color: Color(0xFF8C6D37)),
+                            SizedBox(width: 4),
+                            Text(
+                              'تغيير الهدف اليومي',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                                color: Color(0xFF8C6D37),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          // شبكة آخر ٢٨ يوماً
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 7,
+              crossAxisSpacing: 6,
+              mainAxisSpacing: 6,
+              childAspectRatio: 1.4,
+            ),
+            itemCount: last28.length,
+            itemBuilder: (context, index) {
+              final day = last28[index];
+              final key = HifzActivityStore.dateKey(day);
+              final isToday = index == last28.length - 1;
+              final active = stats.activeDates.contains(key);
+              return Container(
+                decoration: BoxDecoration(
+                  color: active
+                      ? const Color(0xFFC5A059)
+                      : Colors.grey[200],
+                  borderRadius: BorderRadius.circular(6),
+                  border: isToday && !active
+                      ? Border.all(
+                          color: const Color(0xFFC5A059), width: 1.5)
+                      : null,
+                ),
+                alignment: Alignment.center,
+                child: active
+                    ? const Icon(Icons.check_rounded,
+                        size: 14, color: Colors.white)
+                    : isToday
+                        ? Text(
+                            toArabicDigits(day.day),
+                            style: const TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.bold,
+                              color: Color(0xFF8C6D37),
+                            ),
+                          )
+                        : null,
+              );
+            },
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'آخر ٢٨ يوماً — المربع الذهبي يوم حفظت أو راجعت فيه',
+            style: TextStyle(fontSize: 11, color: Colors.grey),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showGoalDialog() async {
+    final current = await _activityStore.getDailyGoal();
+    if (!mounted) return;
+    const options = [3, 5, 10, 15, 20];
+    final selected = await showDialog<int>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text(
+          'الهدف اليومي (آيات)',
+          style: TextStyle(fontFamily: 'Amiri', fontWeight: FontWeight.bold),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'كم آية تريد أن تحفظ أو تراجع كل يوم؟',
+              style: TextStyle(fontSize: 13, height: 1.6),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: options.map((goal) {
+                final isSelected = goal == current;
+                return ChoiceChip(
+                  label: Text('${toArabicDigits(goal)} آيات'),
+                  selected: isSelected,
+                  selectedColor: const Color(0xFFC5A059).withAlpha(60),
+                  onSelected: (_) => Navigator.pop(ctx, goal),
+                );
+              }).toList(),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('إلغاء'),
+          ),
+        ],
+      ),
+    );
+    if (selected != null) {
+      await _activityStore.setDailyGoal(selected);
+    }
+  }
+
+  /// تذكير المراجعة الذكي: الآيات المستحقة للمراجعة الآن أو قريباً،
+  /// مرتبة حسب الأولوية (الأقدم موعداً / الأقرب للنسيان أولاً —
+  /// ترتيب [MistakesStore.dueMistakes] نفسه)، مع زر يفتح مراجعتها
+  /// مباشرة، ومفتاح اختياري لإشعار يومي الساعة ٨ مساءً.
+  Widget _buildSmartReviewCard() {
+    final due = _dueMistakes;
+    final top = due.length > 3 ? due.sublist(0, 3) : due;
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFE5D4A3), width: 1.0),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF6A1B9A).withAlpha(15),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Icon(
+                  Icons.alarm_rounded,
+                  color: Color(0xFF6A1B9A),
+                  size: 22,
+                ),
+              ),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Text(
+                  'تذكير المراجعة الذكي',
+                  style: TextStyle(
+                    fontFamily: 'Amiri',
+                    fontSize: 17,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF0B3D2E),
+                  ),
+                ),
+              ),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: (due.isEmpty
+                          ? const Color(0xFF2E7D32)
+                          : const Color(0xFF6A1B9A))
+                      .withAlpha(15),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: (due.isEmpty
+                            ? const Color(0xFF2E7D32)
+                            : const Color(0xFF6A1B9A))
+                        .withAlpha(50),
+                  ),
+                ),
+                child: Text(
+                  due.isEmpty
+                      ? 'لا شيء مستحق'
+                      : '${toArabicDigits(due.length)} مستحقة الآن',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                    color: due.isEmpty
+                        ? const Color(0xFF2E7D32)
+                        : const Color(0xFF6A1B9A),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (due.isEmpty) ...[
+            const Text(
+              'ما شاء الله! لا آيات مستحقة للمراجعة الآن — راجع أخطاءك في التسميع وستظهر هنا قبل أن تُنسى.',
+              style: TextStyle(fontSize: 13, color: Color(0xFF555555), height: 1.7),
+            ),
+          ] else ...[
+            const Text(
+              'هذه الآيات قرب وقت مراجعتها قبل نسيانها — الأقدم أولاً:',
+              style: TextStyle(fontSize: 13, color: Color(0xFF555555), height: 1.6),
+            ),
+            const SizedBox(height: 10),
+            for (final mistake in top) ...[
+              Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFAF7EE),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: const Color(0xFFE5D4A3)),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.menu_book_rounded,
+                        size: 20, color: Color(0xFF6A1B9A)),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${mistake.surahName} — الآية ${toArabicDigits(mistake.ayahNumber)}',
+                            style: const TextStyle(
+                              fontFamily: 'Amiri',
+                              fontSize: 15,
+                              fontWeight: FontWeight.bold,
+                              color: Color(0xFF0B3D2E),
+                            ),
+                          ),
+                          Text(
+                            'كلمة «${mistake.wordText}» · ${_overdueLabel(mistake)}',
+                            style: const TextStyle(
+                                fontSize: 12, color: Color(0xFF555555)),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            if (due.length > 3)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(
+                  'و${toArabicDigits(due.length - 3)} آيات مستحقة أخرى...',
+                  style: const TextStyle(fontSize: 12, color: Colors.grey),
+                ),
+              ),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                icon: const Icon(Icons.play_arrow_rounded),
+                label: const Text(
+                  'راجع الآن',
+                  style: TextStyle(
+                    fontFamily: 'Amiri',
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF6A1B9A),
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12)),
+                ),
+                onPressed: () => context.push('/hifz/daily-review'),
+              ),
+            ),
+          ],
+          if (_upcomingMistakesCount > 0) ...[
+            const SizedBox(height: 8),
+            Text(
+              '${toArabicDigits(_upcomingMistakesCount)} آيات ستعود للمراجعة في الأيام القادمة (تكرار متباعد).',
+              style: const TextStyle(fontSize: 12, color: Colors.grey, height: 1.6),
+            ),
+          ],
+          const Divider(height: 20),
+          Row(
+            children: [
+              const Icon(Icons.notifications_active_rounded,
+                  size: 20, color: Color(0xFF6A1B9A)),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'تذكير يومي بالمراجعة الساعة ٨ مساءً',
+                  style: TextStyle(
+                      fontSize: 13, fontWeight: FontWeight.bold, height: 1.5),
+                ),
+              ),
+              Switch(
+                value: _reviewReminderEnabled,
+                activeThumbColor: const Color(0xFF6A1B9A),
+                onChanged: _toggleReviewReminder,
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _overdueLabel(HifzMistake mistake) {
+    final next = mistake.nextReviewAt;
+    if (next == null) return 'مستحقة الآن';
+    final today = DateTime.now();
+    final todayDay = DateTime(today.year, today.month, today.day);
+    final dueDay = DateTime(next.year, next.month, next.day);
+    final days = todayDay.difference(dueDay).inDays;
+    if (days <= 0) return 'مستحقة اليوم';
+    if (days == 1) return 'مستحقة منذ يوم';
+    if (days == 2) return 'مستحقة منذ يومين';
+    if (days <= 10) return 'مستحقة منذ ${toArabicDigits(days)} أيام';
+    return 'مستحقة منذ ${toArabicDigits(days)} يوماً';
+  }
+
+  Future<void> _toggleReviewReminder(bool enabled) async {
+    setState(() => _reviewReminderEnabled = enabled);
+    await DailyReviewStore.instance.setReviewReminderEnabled(enabled);
+    if (enabled) {
+      await NotificationService.instance.requestPermission();
+      await NotificationService.instance.scheduleDailyReviewReminder();
+    } else {
+      await NotificationService.instance.cancelDailyReviewReminder();
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          enabled
+              ? 'تم تفعيل التذكير اليومي بالمراجعة الساعة ٨ مساءً'
+              : 'تم إيقاف التذكير اليومي بالمراجعة',
+          style: const TextStyle(fontFamily: 'Amiri'),
+        ),
+        duration: const Duration(seconds: 2),
+        behavior: SnackBarBehavior.floating,
       ),
     );
   }
