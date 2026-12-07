@@ -50,8 +50,17 @@ dependencies:
   flutter_tts: ^4.2.2
   supabase_flutter: ^2.18.3
   just_audio_background: ^0.0.1-beta.17
-  geolocator: ^14.1.2
+  # البوصلة: geolocator مثبّت على 14.0.2 لأن 14.1.x يسحب
+  # geolocator_linux 0.2.6 الذي يسحب package_info_plus 10 (يتطلب
+  # Dart ‏>=3.10)، وجهاز سالم على Dart 3.9.2. وتُثبَّت حزمة لينكس
+  # على 0.2.4 في dependency_overrides أدناه لنفس السبب.
+  geolocator: 14.0.2
   flutter_compass: ^0.8.1
+
+dependency_overrides:
+  # تثبيت تنفيذ لينكس على 0.2.4 (‏package_info_plus ‏^9، يعمل مع
+  # Dart 3.9.2)؛ فـ 0.2.5+ يسحب package_info_plus 10 (Dart ‏>=3.10).
+  geolocator_linux: 0.2.4
 
 dev_dependencies:
   flutter_test:
