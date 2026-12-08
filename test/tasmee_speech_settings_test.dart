@@ -195,8 +195,10 @@ void main() {
     });
 
     test('يعيد false عند تعليق listen() (بدء استماع لم يبدأ)', () async {
-      // النمط المستخدم في شاشة التسميع والبحث الصوتي: listen()
-      // بلا رد يعيد false فيُلغى البدء المتأخر وتُعرض رسالة.
+      // النمط المستخدم في الشاشات: listen() بلا رد تنتهي مهلته
+      // فيُصنَّف الفشل listenTimeout ويُلغى البدء المتأخر.
+      // (قيمة listen() نفسها null دائماً في speech_to_text 7.x،
+      // فلا تُقرأ بـ == true — انظر tasmee_listen_start_test.)
       final never = Completer<dynamic>().future;
       final result = await TasmeeSpeechSettings.withTimeout<dynamic>(
         never,

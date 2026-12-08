@@ -25,6 +25,10 @@ class _StoryDetailsScreenState extends State<StoryDetailsScreen> {
   double _fontSize = 20.0;
   bool _showBackToTop = false;
 
+  // وضع القراءة الغامر: أزرار التحكم تختفي معظم الوقت.
+  bool _controlsVisible = true;
+  Timer? _hideTimer;
+
   late final FlutterTts _flutterTts;
   bool _isTtsPlaying = false;
   bool _isTtsPaused = false;
@@ -44,7 +48,47 @@ class _StoryDetailsScreenState extends State<StoryDetailsScreen> {
       } else if (_scrollController.offset <= 400 && _showBackToTop) {
         setState(() => _showBackToTop = false);
       }
+      // عند التمرير للقراءة تبقى الأزرار مخفية.
+      if (_controlsVisible) {
+        _hideTimer?.cancel();
+        setState(() => _controlsVisible = false);
+      }
     });
+    // تظهر الأزرار عند الفتح ثم تختفي تلقائياً بعد ٣ ثوانٍ دون تفاعل.
+    _startHideTimer();
+  }
+
+  /// يبدأ (أو يعيد) عدّاد الإخفاء التلقائي: ٣ ثوانٍ دون تفاعل ثم تُخفى الأزرار.
+  void _startHideTimer() {
+    _hideTimer?.cancel();
+    _hideTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted && _controlsVisible) {
+        setState(() => _controlsVisible = false);
+      }
+    });
+  }
+
+  /// يُظهر الأزرار ويعيد عدّاد الإخفاء.
+  void _showControls() {
+    if (!_controlsVisible) {
+      setState(() => _controlsVisible = true);
+    }
+    _startHideTimer();
+  }
+
+  /// ضغطة على نص القصة: إظهار الأزرار إن كانت مخفية، وإخفاؤها إن كانت ظاهرة.
+  void _toggleControls() {
+    if (_controlsVisible) {
+      _hideTimer?.cancel();
+      setState(() => _controlsVisible = false);
+    } else {
+      _showControls();
+    }
+  }
+
+  /// أي ضغطة على زر من الأزرار الظاهرة تعيد عدّاد الإخفاء من جديد.
+  void _onPointerDown() {
+    if (_controlsVisible) _startHideTimer();
   }
 
   void _initTts() {
@@ -127,6 +171,7 @@ class _StoryDetailsScreenState extends State<StoryDetailsScreen> {
 
   @override
   void dispose() {
+    _hideTimer?.cancel();
     _scrollController.dispose();
     _flutterTts.stop();
     super.dispose();
@@ -407,7 +452,15 @@ class _StoryDetailsScreenState extends State<StoryDetailsScreen> {
     return Scaffold(
       backgroundColor:
           isDark ? AndalusianPalette.darkBg : const Color(0xFFFBF8F1),
-      appBar: AppBar(
+      appBar: _controlsVisible
+          ? AppBar(
+        // زر رجوع أكبر وأسهل ضغطاً: منطقة لمس أوسع وأيقونة أكبر.
+        leadingWidth: 56,
+        leading: IconButton(
+          tooltip: 'رجوع',
+          icon: const Icon(Icons.arrow_back, size: 28),
+          onPressed: () => Navigator.of(context).maybePop(),
+        ),
         title: Text(
           widget.story.category.arabicLabel,
           style: const TextStyle(fontWeight: FontWeight.bold),
@@ -419,12 +472,16 @@ class _StoryDetailsScreenState extends State<StoryDetailsScreen> {
               _isTtsPlaying ? Icons.record_voice_over : Icons.record_voice_over_outlined,
               color: _isTtsPlaying ? const Color(0xFFC5A059) : null,
             ),
-            onPressed: _toggleTts,
+            onPressed: () {
+              _startHideTimer();
+              _toggleTts();
+            },
           ),
           IconButton(
             tooltip: 'تكبير الخط',
             icon: const Icon(Icons.text_increase_rounded),
             onPressed: () {
+              _startHideTimer();
               if (_fontSize < 32) setState(() => _fontSize += 2);
             },
           ),
@@ -432,6 +489,7 @@ class _StoryDetailsScreenState extends State<StoryDetailsScreen> {
             tooltip: 'تصغير الخط',
             icon: const Icon(Icons.text_decrease_rounded),
             onPressed: () {
+              _startHideTimer();
               if (_fontSize > 14) setState(() => _fontSize -= 2);
             },
           ),
@@ -439,6 +497,7 @@ class _StoryDetailsScreenState extends State<StoryDetailsScreen> {
             tooltip: 'نسخ القصة',
             icon: const Icon(Icons.copy_rounded),
             onPressed: () {
+              _startHideTimer();
               Clipboard.setData(ClipboardData(
                 text: '${widget.story.title}\n\n${widget.story.contentBody}',
               ));
@@ -452,8 +511,9 @@ class _StoryDetailsScreenState extends State<StoryDetailsScreen> {
           ),
           const ThemeToggleButton(),
         ],
-      ),
-      floatingActionButton: _showBackToTop
+      )
+          : null,
+      floatingActionButton: _controlsVisible && _showBackToTop
           ? FloatingActionButton.small(
               onPressed: _scrollToTop,
               backgroundColor: const Color(0xFF0B3D2E),
@@ -462,8 +522,17 @@ class _StoryDetailsScreenState extends State<StoryDetailsScreen> {
               child: const Icon(Icons.keyboard_arrow_up_rounded, size: 24),
             )
           : null,
-      bottomNavigationBar: _buildAudioBar(),
-      body: Directionality(
+      // شريط الصوت السفلي يُخفى مع الأزرار، إلا أثناء تشغيل الصوت أو إيقافه
+      // مؤقتاً فيبقى ظاهراً للتحكم في التشغيل.
+      bottomNavigationBar:
+          (_controlsVisible || _isTtsPlaying || _isTtsPaused) ? _buildAudioBar() : null,
+      body: Listener(
+        onPointerDown: (_) => _onPointerDown(),
+        child: GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          // ضغطة واحدة على نص القصة تُظهر الأزرار أو تُخفيها.
+          onTap: _toggleControls,
+          child: Directionality(
         textDirection: TextDirection.rtl,
         child: SingleChildScrollView(
           controller: _scrollController,
@@ -584,6 +653,8 @@ class _StoryDetailsScreenState extends State<StoryDetailsScreen> {
               const SizedBox(height: 40),
             ],
           ),
+        ),
+      ),
         ),
       ),
     );

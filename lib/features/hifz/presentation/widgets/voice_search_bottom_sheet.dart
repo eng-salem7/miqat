@@ -228,10 +228,16 @@ class _VoiceSearchBottomSheetState extends State<VoiceSearchBottomSheet>
 
       // بدء الاستماع بمهلة: listen() بلا مهلة يعلّق الميكروفون
       // إلى الأبد إن لم تردّ خدمة التعرف على الجهاز.
-      bool started;
+      //
+      // إصلاح جذري (ديسمبر 2026): `SpeechToText.listen()` في
+      // speech_to_text 7.x يعيد Future يُكمل بـ null دائماً،
+      // فكان `listenResult == true` خطأً أبداً. الإشارة الصحيحة
+      // الوحيدة هي وصول حالة `listening`.
+      SpeechStartFailure? listenFailure;
+      var started = false;
+      var listenTimedOut = false;
       try {
-        final listenResult =
-            await TasmeeSpeechSettings.withTimeout<dynamic>(
+        await TasmeeSpeechSettings.withTimeout<dynamic>(
           _speech.listen(
             onResult: (result) {
               if (mounted) {
@@ -254,11 +260,30 @@ class _VoiceSearchBottomSheetState extends State<VoiceSearchBottomSheet>
             ),
           ),
           TasmeeSpeechSettings.listenStartTimeout,
-          () => false,
+          () {
+            listenTimedOut = true;
+            return false;
+          },
         );
-        started = listenResult == true;
-      } catch (_) {
-        started = false;
+        if (listenTimedOut) {
+          listenFailure = SpeechStartFailure.listenTimeout;
+        } else {
+          // listen() عاد دون رمي: لا يعني أن الاستماع بدأ —
+          // المنصة قد ترفض بصمت. انتظر حالة `listening` الفعلية.
+          started = await TasmeeSpeechSettings.waitForListening(
+            isListening: () => _speech.isListening,
+            timeout: const Duration(seconds: 5),
+          );
+          if (!started) {
+            listenFailure = SpeechStartFailure.listenRejected;
+          }
+        }
+      } catch (e) {
+        listenFailure = TasmeeSpeechSettings.classifyListenFailure(
+          timedOut: false,
+          threw: true,
+          errorCode: TasmeeSpeechSettings.errorCode(e),
+        );
       }
       if (!started) {
         // بدء متأخر محتمل بعد المهلة: ألغِه كي لا يعمل
@@ -267,7 +292,7 @@ class _VoiceSearchBottomSheetState extends State<VoiceSearchBottomSheet>
         if (mounted) {
           setState(() {
             _errorMessage =
-                'تعذّر بدء الاستماع (انتهت المهلة) — تأكد من خدمة التعرف الصوتي (Google) ثم أعد المحاولة، أو اكتب نص الآية يدوياً.';
+                '${TasmeeSpeechSettings.describeStartFailure(listenFailure ?? SpeechStartFailure.listenRejected)} أو اكتب نص الآية يدوياً.';
             _isListening = false;
           });
         }

@@ -562,12 +562,14 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
     }
   }
 
-  void _scheduleSpeechRestart() {
+  void _scheduleSpeechRestart({
+    Duration delay = const Duration(milliseconds: 300),
+  }) {
     if (!_continuousVoiceActive || !_sessionActive || _finished || !mounted) {
       return;
     }
     _speechRestartTimer?.cancel();
-    _speechRestartTimer = Timer(const Duration(milliseconds: 300), () {
+    _speechRestartTimer = Timer(delay, () {
       if (_continuousVoiceActive && _sessionActive && mounted && !_finished) {
         if (!_speech.isListening && !_isStartingListening) {
           _startListeningSession();
@@ -785,10 +787,16 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
 
       // بدء الاستماع بمهلة: مكالمة المنصة بلا مهلة تعلّق الزر
       // على «جارٍ البدء» إلى الأبد إن لم تردّ الخدمة.
-      bool started;
+      //
+      // إصلاح جذري (ديسمبر 2026): `SpeechToText.listen()` في
+      // speech_to_text 7.x يعيد Future يُكمل بـ null دائماً،
+      // فكان `listenResult == true` خطأً أبداً. الإشارة الصحيحة
+      // الوحيدة هي وصول حالة `listening`.
+      SpeechStartFailure? listenFailure;
+      var started = false;
+      var listenTimedOut = false;
       try {
-        final listenResult =
-            await TasmeeSpeechSettings.withTimeout<dynamic>(
+        await TasmeeSpeechSettings.withTimeout<dynamic>(
           _speech.listen(
             onResult: (result) {
               if (!mounted || !_continuousVoiceActive || _finished) return;
@@ -824,12 +832,32 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
             ),
           ),
           TasmeeSpeechSettings.listenStartTimeout,
-          () => false,
+          () {
+            listenTimedOut = true;
+            return false;
+          },
         );
-        started = listenResult == true;
+        if (listenTimedOut) {
+          listenFailure = SpeechStartFailure.listenTimeout;
+        } else {
+          // listen() عاد دون رمي: لا يعني أن الاستماع بدأ —
+          // المنصة قد ترفض بصمت (بلا حزمة دون نت مثلاً). انتظر
+          // حالة `listening` الفعلية بمهلة قصيرة.
+          started = await TasmeeSpeechSettings.waitForListening(
+            isListening: () => _speech.isListening,
+            timeout: const Duration(seconds: 5),
+          );
+          if (!started) {
+            listenFailure = SpeechStartFailure.listenRejected;
+          }
+        }
       } catch (e) {
         debugPrint('Tasmee listen error: $e');
-        started = false;
+        listenFailure = TasmeeSpeechSettings.classifyListenFailure(
+          timedOut: false,
+          threw: true,
+          errorCode: TasmeeSpeechSettings.errorCode(e),
+        );
       }
       if (!started) {
         // بدء متأخر محتمل بعد المهلة: ألغِه كي لا يعمل
@@ -837,17 +865,20 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
         unawaited(_speech.cancel());
         // الوضع التلقائي: فشل بدء الاستماع دون نت → جرّب
         // الأونلاين مرة واحدة قبل التحويل إلى مسبار.
+        // قبل إعادة المحاولة: صفّر عدّاد الأخطاء، وأمهل
+        // المعرّف 800ms ليتحرر بعد الإلغاء.
         if (_speechMode == TasmeeSpeechMode.auto &&
             _listeningOnDevice == true &&
             !_onlineFallbackTried) {
           _onlineFallbackTried = true;
+          _speechErrorCount = 0;
           if (mounted) {
             setState(() {
               _speechErrorMessage =
                   'تعذّر بدء التعرف دون إنترنت — سأحاول أونلاين.';
             });
           }
-          _scheduleSpeechRestart();
+          _scheduleSpeechRestart(delay: const Duration(milliseconds: 800));
           return;
         }
         _continuousVoiceActive = false;
@@ -856,16 +887,18 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
             _isSpeechListening = false;
             _useMisbarFallback = true;
             _speechErrorMessage =
-                'انتهت مهلة بدء التسميع الصوتي — تأكد من خدمة التعرف الصوتي (Google) وأن الميكروفون غير مستخدم من تطبيق آخر، ثم أعد المحاولة أو استخدم «نمط مسبار».';
+                TasmeeSpeechSettings.describeStartFailure(
+              listenFailure ?? SpeechStartFailure.listenRejected,
+            );
           });
           _loadNextMisbarQuestion();
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
+            SnackBar(
               content: Text(
-                  'انتهت مهلة بدء التسميع الصوتي. تم التحويل إلى «نمط مسبار».'),
-              backgroundColor: Color(0xFF156575),
+                  '${TasmeeSpeechSettings.describeStartFailure(listenFailure ?? SpeechStartFailure.listenRejected)} تم التحويل إلى «نمط مسبار».'),
+              backgroundColor: const Color(0xFF156575),
               behavior: SnackBarBehavior.floating,
-              duration: Duration(seconds: 5),
+              duration: const Duration(seconds: 5),
             ),
           );
         }
@@ -930,6 +963,29 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
           ),
         );
       }
+      return;
+    }
+    // زر الميكروفون داخل الجلسة: كان يبدأ الاستماع دون طلب إذن
+    // الميكروفون (الإذن كان يُطلب في _startVoice فقط)؛ فإن سُحب
+    // الإذن أثناء الجلسة يفشل البدء برسالة غامضة. اطلبه هنا أيضاً.
+    final micStatus = await Permission.microphone.request();
+    if (micStatus.isDenied ||
+        micStatus.isPermanentlyDenied ||
+        micStatus.isRestricted) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text(
+              'يرجى منح إذن الميكروفون للتسميع الصوتي، أو استخدم «نمط مسبار» باللمس.'),
+          backgroundColor: const Color(0xFFD32F2F),
+          behavior: SnackBarBehavior.floating,
+          action: SnackBarAction(
+            label: 'الإعدادات',
+            textColor: Colors.white,
+            onPressed: openAppSettings,
+          ),
+        ),
+      );
       return;
     }
     _continuousVoiceActive = true;

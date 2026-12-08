@@ -10,7 +10,8 @@ import 'package:miqat/features/quran/domain/quran_models.dart';
 import 'package:miqat/features/quran/domain/quran_text.dart';
 
 /// اختبارات أنواع الأسئلة الجديدة في «اختبر نفسك» (ديسمبر 2026):
-/// 7 أنواع مضافة + تأكيد سريان إصلاح البسملة في الأسئلة.
+/// 6 أنواع مضافة + تأكيد سريان إصلاح البسملة في الأسئلة.
+/// (حُذف نوع «كم عدد آيات السورة؟» في ديسمبر 2026 بطلب سالم.)
 ///
 /// التوليد عشوائي، لذلك تُختبر الثوابت البنيوية لكل نوع لا أسئلة
 /// بعينها، وبعدد كبير (300 سؤال) حتى تظهر كل الأنواع حتماً.
@@ -81,6 +82,18 @@ void main() {
         ),
         ayah(number: 11, numberInSurah: 4, surahNumber: 2, text: 'وَٱلَّذِينَ يُؤْمِنُونَ بِمَآ أُنزِلَ إِلَيْكَ'),
         ayah(number: 12, numberInSurah: 5, surahNumber: 2, text: 'أُو۟لَٰٓئِكَ عَلَىٰ هُدًى مِّن رَّبِّهِمْ'),
+        ayah(
+          number: 13,
+          numberInSurah: 6,
+          surahNumber: 2,
+          text: 'إِنَّ ٱلَّذِينَ كَفَرُوا۟ سَوَآءٌ عَلَيْهِمْ ءَأَنذَرْتَهُمْ أَمْ لَمْ تُنذِرْهُمْ لَا يُؤْمِنُونَ',
+        ),
+        ayah(
+          number: 14,
+          numberInSurah: 7,
+          surahNumber: 2,
+          text: 'خَتَمَ ٱللَّهُ عَلَىٰ قُلُوبِهِمْ وَعَلَىٰ سَمْعِهِمْ ۖ وَعَلَىٰٓ أَبْصَٰرِهِمْ غِشَٰوَةٌ ۖ وَلَهُمْ عَذَابٌ عَظِيمٌ',
+        ),
       ]);
       final fatiha = surah(number: 1, name: 'الفاتحة', ayahs: [
         for (var i = 1; i <= 7; i++)
@@ -213,7 +226,7 @@ void main() {
   });
 
   group('كل الأنواع تظهر في التوليد', () {
-    test('الأنواع الـ 11 كلها تظهر في 300 سؤال', () {
+    test('الأنواع الـ 10 كلها تظهر في 300 سؤال', () {
       final questions = generateAll();
       expect(questions.length, greaterThan(100));
       final seen = questions.map((q) => q.type).toSet();
@@ -243,17 +256,18 @@ void main() {
   });
 
   group('الأنواع الجديدة — البنية', () {
-    test('اقرأ من … إلى …: 3 آيات متتالية من سورة واحدة', () {
+    test('اقرأ من … إلى …: 6–10 آيات متتالية من سورة واحدة', () {
       final questions = generateAll();
       final passages =
           questions.where((q) => q.type == QuizType.recitePassage);
       expect(passages, isNotEmpty);
       for (final q in passages) {
         final p = q.passageAyahs!;
-        expect(p.length, 3);
+        expect(p.length, inInclusiveRange(6, 10));
         expect(p.map((a) => a.surahNumber).toSet().length, 1);
-        expect(p[1].numberInSurah, p[0].numberInSurah + 1);
-        expect(p[2].numberInSurah, p[1].numberInSurah + 1);
+        for (var i = 1; i < p.length; i++) {
+          expect(p[i].numberInSurah, p[i - 1].numberInSurah + 1);
+        }
         expect(q.prompt, contains(p.first.text));
         expect(q.prompt, contains(p.last.text));
         expect(q.options, isEmpty);
@@ -261,7 +275,7 @@ void main() {
           0,
           (sum, a) => sum + a.text.trim().split(RegExp(r'\s+')).length,
         );
-        expect(wordCount, lessThanOrEqualTo(70));
+        expect(wordCount, lessThanOrEqualTo(150));
       }
     });
 
@@ -322,22 +336,6 @@ void main() {
         expect(
           q.options.singleWhere((o) => o.isCorrect).text,
           toArabicDigits(q.ayahNumber),
-        );
-      }
-    });
-
-    test('كم عدد آيات السورة؟: الإجابة الصحيحة عدد آياتها الفعلي', () {
-      final questions = generateAll();
-      final countQs =
-          questions.where((q) => q.type == QuizType.surahAyahCount);
-      expect(countQs, isNotEmpty);
-      for (final q in countQs) {
-        expect(q.options.length, 4);
-        final surah =
-            data.surahs.singleWhere((s) => s.name == q.surahName);
-        expect(
-          q.options.singleWhere((o) => o.isCorrect).text,
-          toArabicDigits(surah.ayahs.length),
         );
       }
     });
@@ -439,7 +437,7 @@ void main() {
           expect(q.orderAyahs!.length, 4);
         }
         if (q.type == QuizType.recitePassage) {
-          expect(q.passageAyahs!.length, 3);
+          expect(q.passageAyahs!.length, inInclusiveRange(6, 10));
         }
       }
     });

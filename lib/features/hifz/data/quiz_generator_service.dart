@@ -86,9 +86,6 @@ class QuizGeneratorService {
         case QuizType.ayahNumber:
           q = _generateAyahNumberQuestion(ayah, surah);
           break;
-        case QuizType.surahAyahCount:
-          q = _generateSurahAyahCountQuestion(surah, quranData);
-          break;
         case QuizType.wordSurah:
           q = _generateWordSurahQuestion(ayah, surah, quranData, wordToSurahs);
           break;
@@ -287,27 +284,32 @@ class QuizGeneratorService {
 
   /// 5. اقرأ من قوله تعالى … إلى قوله تعالى … (تسميع صوتي لمقطع).
   ///
-  /// مقطع من 3 آيات متتالية من السورة نفسها (بحد أقصى 70 كلمة
-  /// حتى يكون في متناول جلسة تسميع واحدة). يُعرض نص الآية الأولى
-  /// والآية الأخيرة فقط، ويُقرأ المقطع كاملاً من الحفظ؛ والتحقق
-  /// في الشاشة بمحرك التسميع نفسه ([RecitationEngine]).
-  /// نص الآيات هنا نظيف من البسملة أصلاً (تفصل عند قراءة البيانات).
+  /// مقطع من 6 إلى 10 آيات متتالية من السورة نفسها (بحد أقصى
+  /// 150 كلمة حتى يكون في متناول جلسة تسميع واحدة). يُعرض نص
+  /// الآية الأولى والآية الأخيرة فقط، ويُقرأ المقطع كاملاً من
+  /// الحفظ؛ والتحقق في الشاشة بمحرك التسميع نفسه
+  /// ([RecitationEngine]). نص الآيات هنا نظيف من البسملة أصلاً
+  /// (تفصل عند قراءة البيانات).
   static QuizQuestion? _generateRecitePassageQuestion(
     Ayah ayah,
     Surah surah,
   ) {
-    if (surah.ayahs.length < 3) return null;
+    if (surah.ayahs.length < 6) return null;
 
+    // طول المقطع عشوائي بين 6 و10 آيات (بطلب سالم: أكثر من 5).
+    final length = 6 + _random.nextInt(5);
     var start = ayah.numberInSurah;
-    if (start + 2 > surah.ayahs.length) start = surah.ayahs.length - 2;
+    if (start + length - 1 > surah.ayahs.length) {
+      start = surah.ayahs.length - length + 1;
+    }
     if (start < 1) return null;
 
-    final passage = surah.ayahs.sublist(start - 1, start + 2);
+    final passage = surah.ayahs.sublist(start - 1, start - 1 + length);
     final wordCount = passage.fold<int>(
       0,
       (sum, a) => sum + a.text.trim().split(RegExp(r'\s+')).length,
     );
-    if (wordCount > 70) return null;
+    if (wordCount > 150) return null;
 
     final first = passage.first;
     final last = passage.last;
@@ -442,41 +444,7 @@ class QuizGeneratorService {
     );
   }
 
-  /// 9. كم عدد آيات سورة …؟
-  static QuizQuestion? _generateSurahAyahCountQuestion(
-    Surah surah,
-    QuranData quranData,
-  ) {
-    final correct = surah.ayahs.length;
-    final distractors = <int>{};
-    int tries = 0;
-    while (distractors.length < 3 && tries < 30) {
-      tries++;
-      final other = quranData.surahs[_random.nextInt(quranData.surahs.length)];
-      if (other.number != surah.number && other.ayahs.length != correct) {
-        distractors.add(other.ayahs.length);
-      }
-    }
-
-    if (distractors.length < 3) return null;
-
-    final options = [
-      QuizOption(text: toArabicDigits(correct), isCorrect: true),
-      ...distractors.map((d) => QuizOption(text: toArabicDigits(d), isCorrect: false)),
-    ]..shuffle(_random);
-
-    return QuizQuestion(
-      type: QuizType.surahAyahCount,
-      prompt: 'كم عدد آيات سورة ${surah.name}؟',
-      surahName: surah.name,
-      ayahNumber: 1,
-      page: surah.ayahs.first.page,
-      options: options,
-      explanation: 'عدد آيات سورة ${surah.name} هو (${toArabicDigits(correct)}) آية.',
-    );
-  }
-
-  /// 10. في أي سورة وردت هذه الكلمة؟
+  /// 9. في أي سورة وردت هذه الكلمة؟
   ///
   /// تُختار كلمة مميزة من الآية لا ترد إلا في سورة أو سور قليلة
   /// (من فهرس [wordToSurahs])، وتُستبعد السور الحاوية لها من
@@ -535,7 +503,7 @@ class QuizGeneratorService {
     );
   }
 
-  /// 11. ما السورة التي تبدأ بقوله تعالى …؟
+  /// 10. ما السورة التي تبدأ بقوله تعالى …؟
   static QuizQuestion? _generateSurahOpeningQuestion(
     Surah surah,
     QuranData quranData,

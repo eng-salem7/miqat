@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -90,6 +91,13 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
   int? _currentPlayingAyahIndex;
   int? _stopAfterAyahNumber; // Stop boundary target Ayah number
   bool _isLoadingAudio = false;
+
+  /// إزاحة قائمة التشغيل الحالية داخل الصفحة: عند التشغيل أوفلاين
+  /// من آية معينة تُبنى القائمة من الآيات المنزّلة المتتالية فقط،
+  /// فيكون مؤشر المشغّل 0 عند آية البدء؛ هذه الإزاحة تترجم مؤشر
+  /// المشغّل إلى مؤشر داخل الصفحة لتبقى الآية النشطة وحدّ التوقف
+  /// صحيحين. صفر عند تشغيل الصفحة كاملة.
+  int _playlistStartPageIndex = 0;
 
   // Interactive Recitation Mode (وضع التسميع وسجل أخطائي بالتتابع)
   bool _isRecitationMode = false;
@@ -276,10 +284,12 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
     }
   }
 
-  void _scheduleSpeechRestart() {
+  void _scheduleSpeechRestart({
+    Duration delay = const Duration(milliseconds: 300),
+  }) {
     if (!_continuousVoiceActive || !_isRecitationMode || !mounted) return;
     _speechRestartTimer?.cancel();
-    _speechRestartTimer = Timer(const Duration(milliseconds: 300), () {
+    _speechRestartTimer = Timer(delay, () {
       if (_continuousVoiceActive && _isRecitationMode && mounted) {
         if (!_speech.isListening && !_isStartingListening) {
           final pageAyahs = ref.read(quranDataProvider).valueOrNull?.pages[_currentPage] ?? const <Ayah>[];
@@ -491,11 +501,17 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
 
       // 5) بدء الاستماع — بمهلة 10 ثوانٍ (كانت مكالمة المنصة
       // بلا مهلة فتعلق إلى الأبد على بعض الأجهزة).
-      bool started;
+      //
+      // إصلاح جذري (ديسمبر 2026): `SpeechToText.listen()` في
+      // speech_to_text 7.x يعيد Future يُكمل بـ null دائماً،
+      // فكان `listenResult == true` خطأً أبداً ويفشل كل بدء
+      // تسميع ثم يُلغى فوراً. الإشارة الصحيحة الوحيدة هي وصول
+      // حالة `listening` (أي `_speech.isListening == true`).
+      SpeechStartFailure? listenFailure;
+      var started = false;
+      var listenTimedOut = false;
       try {
-        // listen() يعيد Future<dynamic>، لذا تُقرأ النتيجة
-        // بمقارنتها بـ true.
-        final listenResult = await TasmeeSpeechSettings.withTimeout<dynamic>(
+        await TasmeeSpeechSettings.withTimeout<dynamic>(
           _speech.listen(
             onResult: (result) {
               if (!mounted || !_continuousVoiceActive) return;
@@ -518,22 +534,46 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
             ),
           ),
           TasmeeSpeechSettings.listenStartTimeout,
-          () => false,
+          () {
+            listenTimedOut = true;
+            return false;
+          },
         );
-        started = listenResult == true;
+        if (listenTimedOut) {
+          listenFailure = SpeechStartFailure.listenTimeout;
+        } else {
+          // listen() عاد دون رمي: لا يعني أن الاستماع بدأ —
+          // المنصة قد ترفض بصمت (بلا حزمة دون نت مثلاً). انتظر
+          // حالة `listening` الفعلية بمهلة قصيرة.
+          started = await TasmeeSpeechSettings.waitForListening(
+            isListening: () => _speech.isListening,
+            timeout: const Duration(seconds: 5),
+          );
+          if (!started) {
+            listenFailure = SpeechStartFailure.listenRejected;
+          }
+        }
       } catch (e) {
         debugPrint('Speech listen call error: $e');
-        started = false;
+        listenFailure = TasmeeSpeechSettings.classifyListenFailure(
+          timedOut: false,
+          threw: true,
+          errorCode: TasmeeSpeechSettings.errorCode(e),
+        );
       }
       if (!started) {
         // بدء متأخر محتمل بعد المهلة: ألغِه كي لا يعمل
         // الميكروفون في الخلفية دون أن يعرف المستخدم.
         unawaited(_speech.cancel());
         // فشل بدء الاستماع دون نت → جرّب الأونلاين مرة واحدة.
+        // قبل إعادة المحاولة: صفّر عدّاد الأخطاء (أخطاء محاولة
+        // دون نت لا تُحتسب على المحاولة الأونلاين)، وأمهل
+        // المعرّف 800ms ليتحرر بعد الإلغاء.
         if (onDevice &&
             _speechMode == TasmeeSpeechMode.auto &&
             !_onlineFallbackTried) {
           _onlineFallbackTried = true;
+          _speechErrorCount = 0;
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(
@@ -544,12 +584,14 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
               ),
             );
           }
-          _scheduleSpeechRestart();
+          _scheduleSpeechRestart(delay: const Duration(milliseconds: 800));
           return;
         }
         _failVoiceStart(
           pageAyahs,
-          'تعذّر بدء التسميع الصوتي — تأكد من خدمة التعرف الصوتي (Google) وأن الميكروفون غير مستخدم من تطبيق آخر، ثم أعد المحاولة أو استخدم «نمط مسبار».',
+          TasmeeSpeechSettings.describeStartFailure(
+            listenFailure ?? SpeechStartFailure.listenRejected,
+          ),
         );
         return;
       }
@@ -1092,10 +1134,15 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
       dataAsync.whenData((data) {
         final ayahs = data.pages[_currentPage] ?? const <Ayah>[];
 
+        // مؤشر المشغّل داخل قائمة التشغيل؛ أضف الإزاحة ليصير
+        // مؤشراً داخل الصفحة (قائمة أوفلاين قد تبدأ من آية لاحقة).
+        final pageIndex =
+            index == null ? null : index + _playlistStartPageIndex;
+
         // Check if we hit the Stop Boundary
-        if (_stopAfterAyahNumber != null && index != null) {
+        if (_stopAfterAyahNumber != null && pageIndex != null) {
           final stopIndex = ayahs.indexWhere((a) => a.number == _stopAfterAyahNumber);
-          if (stopIndex != -1 && index > stopIndex) {
+          if (stopIndex != -1 && pageIndex > stopIndex) {
             _audioPlayer.pause();
             ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(
@@ -1107,7 +1154,7 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
           }
         }
 
-        setState(() => _currentPlayingAyahIndex = index);
+        setState(() => _currentPlayingAyahIndex = pageIndex);
       });
     });
 
@@ -1157,11 +1204,167 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
     );
   }
 
+  /// هل الجهاز بلا اتصال بالشبكة الآن؟ فحص محلي سريع عبر
+  /// connectivity_plus (بلا طلب شبكة) ليُبنى التشغيل أوفلاين من
+  /// الملفات المنزّلة فقط عند انقطاع النت.
+  Future<bool> _isDeviceOffline() async {
+    try {
+      final results = await Connectivity().checkConnectivity();
+      return !results.any((r) =>
+          r == ConnectivityResult.wifi ||
+          r == ConnectivityResult.mobile ||
+          r == ConnectivityResult.ethernet ||
+          r == ConnectivityResult.vpn);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// يشغّل أوفلاين من [startIndex] داخل [pageAyahs]: يُبنى
+  /// التشغيل من الآيات المنزّلة المتتالية فقط، ويتوقف عند أول
+  /// آية غير منزّلة. إن لم تكن آية البدء نفسها منزّلة لا يفشل
+  /// بصمت بل يعرض تنزيل السورة؛ وإن انقطع التشغيل جزئياً يُنبَّه
+  /// المستخدم ويُعرض عليه تنزيل بقية السورة.
+  Future<void> _playOfflinePrefix({
+    required List<Ayah> pageAyahs,
+    required int startIndex,
+    required QuranData data,
+    required String targetContext,
+  }) async {
+    final plan = await QuranAudioService.instance
+        .planOfflineAyahPlayback(pageAyahs, startIndex);
+    if (plan.playable.isEmpty) {
+      if (mounted) {
+        setState(() => _currentPlayingAyahIndex = null);
+        _offerSurahDownload(pageAyahs[startIndex], data);
+      }
+      return;
+    }
+    final playlist = await _buildPagePlaylist(plan.playable);
+    _playlistStartPageIndex = startIndex;
+    await AppAudioService.instance.playSource(
+      playlist,
+      contextId: targetContext,
+      initialIndex: 0,
+    );
+    if (plan.firstMissingAyah != null && mounted) {
+      final lastPlayed = plan.playable.last;
+      final missing = plan.firstMissingAyah!;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'التشغيل أوفلاين حتى الآية ${toArabicDigits(lastPlayed.numberInSurah)} من سورة ${data.surah(lastPlayed.surahNumber).name} — بقية السورة غير محمّلة',
+          ),
+          action: SnackBarAction(
+            label: 'تنزيل السورة',
+            textColor: const Color(0xFFC5A059),
+            onPressed: () => _downloadSurahAndPlay(
+              data.surah(missing.surahNumber),
+              missing,
+            ),
+          ),
+          duration: const Duration(seconds: 5),
+        ),
+      );
+    }
+  }
+
+  /// يعرض تنزيل سورة آية ما بدل الفشل الصامت عند طلب استماعها
+  /// أوفلاين وهي غير محمّلة.
+  void _offerSurahDownload(Ayah ayah, QuranData data) {
+    final surah = data.surah(ayah.surahNumber);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'تلاوة هذه الآية غير محمّلة أوفلاين — نزّل سورة ${surah.name} للاستماع بدون نت',
+        ),
+        action: SnackBarAction(
+          label: 'تنزيل السورة',
+          textColor: const Color(0xFFC5A059),
+          onPressed: () => _downloadSurahAndPlay(surah, ayah),
+        ),
+        duration: const Duration(seconds: 5),
+      ),
+    );
+  }
+
+  /// ينزّل سورة كاملة (ملفات آياتها في المخزن الموحّد) مع حوار
+  /// تقدّم، ثم يبدأ الاستماع من [startAyah] فور اكتمال التنزيل.
+  Future<void> _downloadSurahAndPlay(Surah surah, Ayah startAyah) async {
+    final progress = ValueNotifier<double>(0);
+    var failed = false;
+    final dialogFuture = showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => ValueListenableBuilder<double>(
+        valueListenable: progress,
+        builder: (_, value, __) => AlertDialog(
+          title: Text('تنزيل سورة ${surah.name}'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              LinearProgressIndicator(
+                value: value > 0 ? value : null,
+              ),
+              const SizedBox(height: 12),
+              Text('تم تنزيل ${toArabicDigits((value * 100).toInt())}٪'),
+            ],
+          ),
+        ),
+      ),
+    );
+    // يُغلق الحوار من finally عند اكتمال التنزيل؛ لا ننتظر مستقبله
+    // هنا حتى لا يعلق التنزيل إن غادر المستخدم الشاشة.
+    unawaited(dialogFuture);
+    try {
+      await QuranAudioService.instance.downloadSurahAyahs(
+        surah.ayahs,
+        onProgress: (p, _) => progress.value = p,
+      );
+    } catch (_) {
+      failed = true;
+    } finally {
+      progress.dispose();
+      if (mounted) {
+        Navigator.of(context, rootNavigator: true).pop();
+      }
+    }
+    if (!mounted) return;
+    if (failed) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('تعذّر تنزيل السورة — تحقق من الاتصال وحاول مجدداً'),
+        ),
+      );
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('تم تنزيل سورة ${surah.name} — بدء الاستماع'),
+        duration: const Duration(seconds: 2),
+      ),
+    );
+    await _playFromAyah(startAyah);
+  }
+
   /// Plays from the beginning of the page or resumes.
   Future<void> _playCurrentPage(List<Ayah> ayahs, {int startIndex = 0}) async {
     if (ayahs.isEmpty) return;
     try {
       setState(() => _isLoadingAudio = true);
+      if (await _isDeviceOffline()) {
+        final data = ref.read(quranDataProvider).valueOrNull;
+        if (data != null) {
+          await _playOfflinePrefix(
+            pageAyahs: ayahs,
+            startIndex: startIndex,
+            data: data,
+            targetContext: 'quran_page_$_currentPage',
+          );
+          return;
+        }
+      }
+      _playlistStartPageIndex = 0;
       final playlist = await _buildPagePlaylist(ayahs);
       await AppAudioService.instance.playSource(
         playlist,
@@ -1232,10 +1435,32 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
           _audioPlayer.sequence.length == fullPageAyahs.length;
 
       if (hasMatchingPageLoaded) {
+        _playlistStartPageIndex = 0;
         await _audioPlayer.seek(Duration.zero, index: targetIndex);
         await AppAudioService.instance.play();
+      } else if (await _isDeviceOffline()) {
+        // بلا نت: شغّل الآيات المنزّلة المتتالية فقط من هذه الآية،
+        // واعرض تنزيل السورة عند أول آية غير منزّلة بدل الفشل.
+        final data = ref.read(quranDataProvider).valueOrNull;
+        if (data != null) {
+          await _playOfflinePrefix(
+            pageAyahs: fullPageAyahs,
+            startIndex: targetIndex,
+            data: data,
+            targetContext: targetContext,
+          );
+        } else {
+          _playlistStartPageIndex = 0;
+          final playlist = await _buildPagePlaylist(fullPageAyahs);
+          await AppAudioService.instance.playSource(
+            playlist,
+            contextId: targetContext,
+            initialIndex: targetIndex,
+          );
+        }
       } else {
         // Build playlist and start playing from this exact Ayah index
+        _playlistStartPageIndex = 0;
         final playlist = await _buildPagePlaylist(fullPageAyahs);
         await AppAudioService.instance.playSource(
           playlist,
@@ -1326,6 +1551,7 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
     if (mounted) {
       setState(() {
         _currentPlayingAyahIndex = null;
+        _playlistStartPageIndex = 0;
       });
     }
   }
@@ -1490,16 +1716,38 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                                       scrollDirection: Axis.horizontal,
                                       child: Row(
                                         children: [
-                                          // 1. Play Ayah Audio
-                                          ActionChip(
-                                            avatar: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 20),
-                                            label: Text('استماع من الآية ${toArabicDigits(ayah.numberInSurah)}'),
-                                            labelStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white),
-                                            backgroundColor: const Color(0xFF1B6B4A),
-                                            side: const BorderSide(color: Color(0xFFD4AF37), width: 0.8),
-                                            onPressed: () {
-                                              Navigator.pop(ctx);
-                                              _playFromAyah(ayah, pageAyahs);
+                                          // 1. Play Ayah Audio — تُظهر
+                                          // علامة أوفلاين إن كان ملف
+                                          // الآية منزّلاً (من تنزيل
+                                          // السورة الكاملة)، فيعرف
+                                          // المستخدم أنها تعمل بدون نت.
+                                          FutureBuilder<bool>(
+                                            future: QuranAudioService.instance
+                                                .isAyahOffline(ayah),
+                                            builder: (context, snapshot) {
+                                              final offline =
+                                                  snapshot.data ?? false;
+                                              return ActionChip(
+                                                avatar: Icon(
+                                                  offline
+                                                      ? Icons.cloud_done_rounded
+                                                      : Icons.play_arrow_rounded,
+                                                  color: Colors.white,
+                                                  size: 20,
+                                                ),
+                                                label: Text(
+                                                  offline
+                                                      ? 'استماع أوفلاين من الآية ${toArabicDigits(ayah.numberInSurah)}'
+                                                      : 'استماع من الآية ${toArabicDigits(ayah.numberInSurah)}',
+                                                ),
+                                                labelStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white),
+                                                backgroundColor: const Color(0xFF1B6B4A),
+                                                side: const BorderSide(color: Color(0xFFD4AF37), width: 0.8),
+                                                onPressed: () {
+                                                  Navigator.pop(ctx);
+                                                  _playFromAyah(ayah, pageAyahs);
+                                                },
+                                              );
                                             },
                                           ),
                                           const SizedBox(width: 8),
@@ -1933,6 +2181,20 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                   ),
                   title: const Text('تشغيل من هذه الآية', style: TextStyle(fontWeight: FontWeight.bold)),
                   subtitle: const Text('بدء الاستماع من هذه الآية حتى نهاية الصفحة'),
+                  // علامة أوفلاين إن كان ملف الآية منزّلاً.
+                  trailing: FutureBuilder<bool>(
+                    future: QuranAudioService.instance.isAyahOffline(ayah),
+                    builder: (context, snapshot) {
+                      if (snapshot.data != true) {
+                        return const SizedBox.shrink();
+                      }
+                      return const Icon(
+                        Icons.cloud_done_rounded,
+                        color: Color(0xFF0B3D2E),
+                        size: 20,
+                      );
+                    },
+                  ),
                   onTap: () {
                     Navigator.pop(ctx);
                     _playFromAyah(ayah, pageAyahs);
@@ -2201,6 +2463,7 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                 setState(() {
                   _currentPage = page;
                   _currentPlayingAyahIndex = null;
+                  _playlistStartPageIndex = 0;
                   if (_isRecitationMode) {
                     _resetRecitationState(ayahs);
                     if (_isMisbarActive) {

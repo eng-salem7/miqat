@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 
 import 'package:miqat/app/theme/app_theme.dart';
@@ -52,6 +53,8 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
   double? _reciteAccuracy;
   bool _reciteRevealed = false;
   bool _reciteSelfAssessed = false;
+  // هل جُرّب الرجوع الأونلاين بعد فشل دون نت في هذه المحاولة؟
+  bool _reciteOnlineFallbackTried = false;
 
   QuizQuestion get _currentQuestion => widget.questions[_currentIndex];
 
@@ -157,8 +160,34 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
 
   // ---------------- تسميع المقطع ----------------
 
-  Future<void> _startRecitation() async {
+  Future<void> _startRecitation({bool isRetry = false}) async {
     if (_reciteStarting || _reciteListening || _answered) return;
+    // إذن الميكروفون أولاً: كان التسميع هنا يبدأ دون طلبه أبداً،
+    // فيفشل على الأجهزة الجديدة برسالة غامضة.
+    final micStatus = await Permission.microphone.request();
+    if (micStatus.isDenied ||
+        micStatus.isPermanentlyDenied ||
+        micStatus.isRestricted) {
+      if (!mounted) return;
+      setState(() {
+        _reciteError =
+            'إذن الميكروفون مرفوض — امنحه من إعدادات التطبيق ليعمل التسميع الصوتي، أو قيّم نفسك بنفسك.';
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('إذن الميكروفون مرفوض — امنحه من إعدادات التطبيق.'),
+          backgroundColor: const Color(0xFFD32F2F),
+          behavior: SnackBarBehavior.floating,
+          action: SnackBarAction(
+            label: 'الإعدادات',
+            textColor: Colors.white,
+            onPressed: openAppSettings,
+          ),
+        ),
+      );
+      return;
+    }
+    if (!isRetry) _reciteOnlineFallbackTried = false;
     setState(() {
       _reciteStarting = true;
       _reciteError = null;
@@ -201,6 +230,7 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
         TasmeeSpeechSettings.localesTimeout,
         () => const [],
       );
+      final hasArabic = locales.any((l) => l.localeId.startsWith('ar'));
       final localeId = TasmeeSpeechSettings.pickArabicLocale(locales);
       if (!mounted) return;
       if (localeId == null) {
@@ -213,15 +243,24 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
       }
 
       // تلقائي: دون نت إن أمكن، وإلا أونلاين عند وجود إنترنت.
-      final onDevice = TasmeeSpeechSettings.resolveOnDevice(
+      // (كان offlinePackAvailable: true مثبّتاً دائماً، فيُجرَّب
+      // دون نت حتى بلا حزمة، وبلا أي رجوع أونلاين.)
+      var onDevice = TasmeeSpeechSettings.resolveOnDevice(
         mode: mode,
-        offlinePackAvailable: true,
+        offlinePackAvailable: hasArabic,
         onlineAvailable: online,
       );
+      if (_reciteOnlineFallbackTried) onDevice = false;
 
-      bool started;
+      // إصلاح جذري (ديسمبر 2026): `SpeechToText.listen()` في
+      // speech_to_text 7.x يعيد Future يُكمل بـ null دائماً،
+      // فكان `listenResult == true` خطأً أبداً. الإشارة الصحيحة
+      // الوحيدة هي وصول حالة `listening`.
+      SpeechStartFailure? listenFailure;
+      var started = false;
+      var listenTimedOut = false;
       try {
-        final listenResult = await TasmeeSpeechSettings.withTimeout<dynamic>(
+        await TasmeeSpeechSettings.withTimeout<dynamic>(
           _speech.listen(
             onResult: (result) {
               if (!mounted) return;
@@ -248,18 +287,54 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
             ),
           ),
           TasmeeSpeechSettings.listenStartTimeout,
-          () => false,
+          () {
+            listenTimedOut = true;
+            return false;
+          },
         );
-        started = listenResult == true;
-      } catch (_) {
-        started = false;
+        if (listenTimedOut) {
+          listenFailure = SpeechStartFailure.listenTimeout;
+        } else {
+          // listen() عاد دون رمي: لا يعني أن الاستماع بدأ —
+          // المنصة قد ترفض بصمت. انتظر حالة `listening` الفعلية.
+          started = await TasmeeSpeechSettings.waitForListening(
+            isListening: () => _speech.isListening,
+            timeout: const Duration(seconds: 5),
+          );
+          if (!started) {
+            listenFailure = SpeechStartFailure.listenRejected;
+          }
+        }
+      } catch (e) {
+        listenFailure = TasmeeSpeechSettings.classifyListenFailure(
+          timedOut: false,
+          threw: true,
+          errorCode: TasmeeSpeechSettings.errorCode(e),
+        );
       }
       if (!mounted) return;
       if (!started) {
         unawaited(_speech.cancel());
+        // الوضع التلقائي: فشل بدء الاستماع دون نت → جرّب
+        // الأونلاين مرة واحدة قبل التقييم الذاتي.
+        if (mode == TasmeeSpeechMode.auto &&
+            onDevice &&
+            !_reciteOnlineFallbackTried) {
+          _reciteOnlineFallbackTried = true;
+          setState(() {
+            _reciteStarting = false;
+            _reciteError = 'تعذّر بدء التعرف دون إنترنت — سأحاول أونلاين.';
+          });
+          await Future.delayed(const Duration(milliseconds: 800));
+          if (mounted && !_answered && !_reciteListening) {
+            _startRecitation(isRetry: true);
+          }
+          return;
+        }
         setState(() {
           _reciteStarting = false;
-          _reciteError = 'تعذّر بدء الاستماع — أعد المحاولة أو قيّم نفسك بنفسك.';
+          _reciteError =
+              '${TasmeeSpeechSettings.describeStartFailure(listenFailure ?? SpeechStartFailure.listenRejected)} أو قيّم نفسك بنفسك.';
         });
         return;
       }

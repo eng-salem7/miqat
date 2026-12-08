@@ -56,6 +56,72 @@ enum TasmeeSpeechMode {
   }
 }
 
+/// سبب فشل بدء جلسة استماع صوتي، لعرض رسالة تشخيصية دقيقة
+/// بدل الرسالة العامة الواحدة التي كانت تظهر لكل الأسباب.
+///
+/// الخلفية: لقطة سالم (8 ديسمبر 2026) أظهرت الرسالة العامة
+/// «تعذّر بدء التسميع الصوتي — تأكد من خدمة التعرف الصوتي
+/// (Google)...» رغم أن السبب الحقيقي كان خطأً في الكود نفسه:
+/// `SpeechToText.listen()` في speech_to_text 7.x يعيد
+/// `Future<dynamic>` يُكمل بـ null دائماً (القيمة `bool` تبقى
+/// داخل المكتبة ولا تُرجَع)، فكان `listenResult == true` خطأً
+/// أبداً، فيفشل كل بدء استماع ويُلغى فوراً. الإشارة الصحيحة
+/// الوحيدة لنجاح البدء هي وصول حالة `listening` عبر `onStatus`
+/// (أي `speech.isListening == true`) — انظر [waitForListening].
+enum SpeechStartFailure {
+  /// فشلت تهيئة التعرف (initialize أعاد false).
+  initFailed,
+
+  /// انتهت مهلة التهيئة (10 ثوانٍ) دون رد من الخدمة.
+  initTimeout,
+
+  /// لا توجد لغة عربية في لغات التعرف على الجهاز.
+  noArabicLocale,
+
+  /// وضع «دون إنترنت فقط» (أو تلقائي بلا إنترنت) بلا حزمة عربية.
+  offlinePackMissing,
+
+  /// وضع «أونلاين فقط» بلا اتصال إنترنت.
+  noInternet,
+
+  /// رفضت المنصة بدء الاستماع (رمى listen() استثناءً، مثلاً
+  /// الخدمة غير متوفرة أو الميكروفون مشغول).
+  listenRejected,
+
+  /// انتهت مهلة بدء الاستماع دون وصول حالة `listening`.
+  listenTimeout,
+
+  /// الميكروفون مشغول بتطبيق آخر (من رمز خطأ المنصة).
+  micBusy,
+}
+
+/// يترجم سبب فشل بدء الاستماع إلى رسالة عربية دقيقة تميّز
+/// السبب وتدل المستخدم على الإجراء الصحيح (إعدادات الإدخال
+/// الصوتي، أو تثبيت خدمة التعرف، أو الإنترنت، أو إعدادات
+/// التطبيق للإذن) — بدل الرسالة العامة الواحدة.
+extension SpeechStartFailureMessage on SpeechStartFailure {
+  String get message {
+    switch (this) {
+      case SpeechStartFailure.initFailed:
+        return 'تعذّرت تهيئة التعرف الصوتي على هذا الجهاز — تأكد من وجود خدمة التعرف الصوتي (Google) ومنح إذن الميكروفون، ثم أعد المحاولة.';
+      case SpeechStartFailure.initTimeout:
+        return 'انتهت مهلة تهيئة التعرف الصوتي (10 ثوانٍ) دون رد من خدمة التعرف على الجهاز — تأكد من وجود خدمة التعرف الصوتي (Google) وأنها محدّثة، ثم أعد المحاولة.';
+      case SpeechStartFailure.noArabicLocale:
+        return 'لا توجد لغة عربية في التعرف الصوتي على هذا الجهاز — أضف العربية من إعدادات النظام أو استخدم «نمط مسبار».';
+      case SpeechStartFailure.offlinePackMissing:
+        return 'وضع «دون إنترنت فقط» يحتاج الحزمة العربية مثبّتة على الجهاز — نزّلها من إعدادات النظام أو بدّل الوضع إلى «تلقائي».';
+      case SpeechStartFailure.noInternet:
+        return 'وضع التسميع «أونلاين فقط» يحتاج إنترنت — تحقق من الاتصال أو بدّل الوضع إلى «تلقائي».';
+      case SpeechStartFailure.listenRejected:
+        return 'رفضت خدمة التعرف الصوتي بدء الاستماع — تأكد من وجود خدمة التعرف الصوتي (Google) وأنها محدّثة، ثم أعد المحاولة.';
+      case SpeechStartFailure.listenTimeout:
+        return 'انتهت مهلة بدء الاستماع (10 ثوانٍ) دون أن تبدأ خدمة التعرف — أعد المحاولة، وإن تكرر فحدّث خدمة التعرف الصوتي (Google).';
+      case SpeechStartFailure.micBusy:
+        return 'الميكروفون مستخدم من تطبيق آخر — أغلق التطبيقات التي تستخدم الميكروفون ثم أعد المحاولة.';
+    }
+  }
+}
+
 /// إعدادات ومساعدات التعرف الصوتي المشتركة بين شاشة التسميع وشاشة
 /// المصحف والبحث الصوتي عن الآية.
 class TasmeeSpeechSettings {
@@ -85,6 +151,55 @@ class TasmeeSpeechSettings {
     T Function() onTimeout,
   ) {
     return future.timeout(timeout, onTimeout: onTimeout);
+  }
+
+  /// يترجم سبب فشل بدء الاستماع إلى رسالة عربية دقيقة.
+  static String describeStartFailure(SpeechStartFailure failure) =>
+      failure.message;
+
+  /// يصنّف فشل استدعاء `listen()` إلى سبب دقيق:
+  /// - انتهت المهلة دون رد → [SpeechStartFailure.listenTimeout].
+  /// - رمى الاستدعاء استثناءً برمز «مشغول» → micBusy.
+  /// - رمى لأي سبب آخر، أو عاد دون بدء فعلي → listenRejected.
+  static SpeechStartFailure classifyListenFailure({
+    required bool timedOut,
+    required bool threw,
+    String? errorCode,
+  }) {
+    if (timedOut) return SpeechStartFailure.listenTimeout;
+    if (threw) {
+      final c = (errorCode ?? '').toLowerCase();
+      if (c.contains('busy') || c.contains('recognizer_busy')) {
+        return SpeechStartFailure.micBusy;
+      }
+      return SpeechStartFailure.listenRejected;
+    }
+    return SpeechStartFailure.listenRejected;
+  }
+
+  /// ينتظر حتى تصبح خدمة التعرف في حالة استماع فعلاً.
+  ///
+  /// الإشارة الصحيحة الوحيدة لنجاح `listen()` في
+  /// speech_to_text 7.x هي وصول حالة `listening` عبر `onStatus`
+  /// (أي `speech.isListening == true`)؛ فقيمة `listen()` نفسها
+  /// `null` دائماً ولا تثبت شيئاً. يُستخدم بعد استدعاء `listen()`
+  /// الناجح، ويرجع false عند انتهاء المهلة دون بدء فعلي — وعندها
+  /// يجب إلغاء البدء المتأخر بـ `cancel()`.
+  static Future<bool> waitForListening({
+    required bool Function() isListening,
+    Duration timeout = listenStartTimeout,
+    Duration pollInterval = const Duration(milliseconds: 100),
+  }) async {
+    final deadline = DateTime.now().add(timeout);
+    while (true) {
+      try {
+        if (isListening()) return true;
+      } catch (_) {
+        return false;
+      }
+      if (DateTime.now().isAfter(deadline)) return false;
+      await Future.delayed(pollInterval);
+    }
   }
 
   /// يقرأ وضع التعرف المحفوظ (تلقائي إن لم يُحفظ شيء).

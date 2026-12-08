@@ -252,9 +252,10 @@ class HifzMistake {
 
 /// Types of Quiz Questions for Module 3 (Smart Offline Quran Quiz Generator).
 ///
-/// الأنواع الأربعة الأولى اختيار من متعدد كلاسيكي؛ الأنواع السبعة
+/// الأنواع الأربعة الأولى اختيار من متعدد كلاسيكي؛ الأنواع الستة
 /// الجديدة وُسّعت في ديسمبر 2026 بطلب سالم: «اقرأ من … إلى …»
 /// تسميع صوتي، و«رتّب الآيات» ترتيب تفاعلي، وبقيتها اختيار من متعدد.
+/// (حُذف نوع «كم عدد آيات السورة؟» في ديسمبر 2026 بطلب سالم.)
 enum QuizType {
   nextAyah, // أكمل الآية (Next Ayah)
   prevAyah, // الآية السابقة (Previous Ayah)
@@ -264,7 +265,6 @@ enum QuizType {
   completeAyah, // أكمل الآية (complete the ayah text)
   orderAyahs, // رتّب الآيات (order shuffled ayahs)
   ayahNumber, // ما رقم هذه الآية في سورتها؟ (ayah number)
-  surahAyahCount, // كم عدد آيات سورة …؟ (surah ayah count)
   wordSurah, // في أي سورة وردت هذه الكلمة؟ (which surah has this word)
   surahOpening; // ما السورة التي تبدأ بقوله تعالى …؟ (surah by its opening)
 
@@ -286,8 +286,6 @@ enum QuizType {
         return 'رتّب الآيات';
       case QuizType.ayahNumber:
         return 'ما رقم هذه الآية؟';
-      case QuizType.surahAyahCount:
-        return 'كم عدد آيات السورة؟';
       case QuizType.wordSurah:
         return 'في أي سورة وردت هذه الكلمة؟';
       case QuizType.surahOpening:
@@ -313,8 +311,6 @@ enum QuizType {
         return Icons.reorder_rounded;
       case QuizType.ayahNumber:
         return Icons.format_list_numbered_rounded;
-      case QuizType.surahAyahCount:
-        return Icons.numbers_rounded;
       case QuizType.wordSurah:
         return Icons.search_rounded;
       case QuizType.surahOpening:
