@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'package:miqat/features/quran/domain/quran_models.dart';
+
 /// Status of Surah memorization in Module 1.
 enum MemorizationStatus {
   unmemorized, // غير محفوظ
@@ -249,11 +251,22 @@ class HifzMistake {
 }
 
 /// Types of Quiz Questions for Module 3 (Smart Offline Quran Quiz Generator).
+///
+/// الأنواع الأربعة الأولى اختيار من متعدد كلاسيكي؛ الأنواع السبعة
+/// الجديدة وُسّعت في ديسمبر 2026 بطلب سالم: «اقرأ من … إلى …»
+/// تسميع صوتي، و«رتّب الآيات» ترتيب تفاعلي، وبقيتها اختيار من متعدد.
 enum QuizType {
-  nextAyah,       // أكمل الآية (Next Ayah)
-  prevAyah,       // الآية السابقة (Previous Ayah)
-  identifySurah,  // في أي سورة؟ (Identify Surah)
-  missingWord;    // الكلمة الناقصة (Fill in the missing word)
+  nextAyah, // أكمل الآية (Next Ayah)
+  prevAyah, // الآية السابقة (Previous Ayah)
+  identifySurah, // في أي سورة؟ (Identify Surah)
+  missingWord, // الكلمة الناقصة (Fill in the missing word)
+  recitePassage, // اقرأ من قوله تعالى … إلى قوله تعالى … (voice recitation)
+  completeAyah, // أكمل الآية (complete the ayah text)
+  orderAyahs, // رتّب الآيات (order shuffled ayahs)
+  ayahNumber, // ما رقم هذه الآية في سورتها؟ (ayah number)
+  surahAyahCount, // كم عدد آيات سورة …؟ (surah ayah count)
+  wordSurah, // في أي سورة وردت هذه الكلمة؟ (which surah has this word)
+  surahOpening; // ما السورة التي تبدأ بقوله تعالى …؟ (surah by its opening)
 
   String get title {
     switch (this) {
@@ -265,6 +278,20 @@ enum QuizType {
         return 'في أي سورة؟';
       case QuizType.missingWord:
         return 'اختر الكلمة الناقصة';
+      case QuizType.recitePassage:
+        return 'اقرأ من قوله تعالى… إلى قوله تعالى…';
+      case QuizType.completeAyah:
+        return 'أكمل الآية';
+      case QuizType.orderAyahs:
+        return 'رتّب الآيات';
+      case QuizType.ayahNumber:
+        return 'ما رقم هذه الآية؟';
+      case QuizType.surahAyahCount:
+        return 'كم عدد آيات السورة؟';
+      case QuizType.wordSurah:
+        return 'في أي سورة وردت هذه الكلمة؟';
+      case QuizType.surahOpening:
+        return 'ما السورة التي تبدأ بـ…؟';
     }
   }
 
@@ -278,8 +305,27 @@ enum QuizType {
         return Icons.menu_book_rounded;
       case QuizType.missingWord:
         return Icons.spellcheck_rounded;
+      case QuizType.recitePassage:
+        return Icons.mic_rounded;
+      case QuizType.completeAyah:
+        return Icons.more_horiz_rounded;
+      case QuizType.orderAyahs:
+        return Icons.reorder_rounded;
+      case QuizType.ayahNumber:
+        return Icons.format_list_numbered_rounded;
+      case QuizType.surahAyahCount:
+        return Icons.numbers_rounded;
+      case QuizType.wordSurah:
+        return Icons.search_rounded;
+      case QuizType.surahOpening:
+        return Icons.auto_stories_rounded;
     }
   }
+
+  /// true للأنواع التفاعلية غير الاختيار من متعدد (التسميع والترتيب)،
+  /// وتعرض شاشة الاختبار لها واجهة خاصة بدل بطاقات الخيارات.
+  bool get isInteractive =>
+      this == QuizType.recitePassage || this == QuizType.orderAyahs;
 }
 
 /// An option in a multiple-choice question.
@@ -303,6 +349,14 @@ class QuizQuestion {
   final List<QuizOption> options;
   final String? explanation;
 
+  /// آيات المقطع المراد تسميعه (لنوع [QuizType.recitePassage] فقط)،
+  /// بالترتيب، أو null لغيره.
+  final List<Ayah>? passageAyahs;
+
+  /// الآيات المخلوطة المراد ترتيبها (لنوع [QuizType.orderAyahs]
+  /// فقط)، بترتيب عشوائي، أو null لغيره.
+  final List<Ayah>? orderAyahs;
+
   const QuizQuestion({
     required this.type,
     required this.prompt,
@@ -311,5 +365,7 @@ class QuizQuestion {
     required this.page,
     required this.options,
     this.explanation,
+    this.passageAyahs,
+    this.orderAyahs,
   });
 }

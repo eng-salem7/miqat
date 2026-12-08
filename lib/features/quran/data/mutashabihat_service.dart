@@ -46,6 +46,16 @@ class MutashabihatService {
   /// أقل عدد كلمات في العبارة المشتركة لتُعدّ الآية شبيهة.
   static const int minPhraseWords = 3;
 
+  /// أقل طول عبارة مشتركة ليُعدّ التشابه «قوياً» (للنقطة الزرقاء
+  /// في صفحة المصحف). قيس على البيانات الفعلية (6236 آية):
+  /// عبارة من ٦ كلمات فأكثر تشمل 1131 آية (18.1%)، مقابل 68%
+  /// لأي عبارة ثلاثية. عبارة من ٥ كلمات (28.3%) ما زالت تشمل
+  /// عبارات صيغية شائعة جداً (مثل «ان الذين امنوا وعملوا
+  /// الصالحات»)، و٧ كلمات (11.2%) تجعل النقاط نادرة. عدد
+  /// العبارات الثلاثية المتميزة لا يضيف شيئاً هنا: كل آية بأطول
+  /// عبارة ٥ كلمات فأكثر لديها ثلاثيتان متميزتان أصلاً.
+  static const int strongMinPhraseWords = 6;
+
   /// أقصى عدد نتائج تُعرض لآية واحدة.
   static const int maxResults = 20;
 
@@ -134,6 +144,25 @@ class MutashabihatService {
 
   /// هل توجد آيات شبيهة لآية ما؟
   bool hasSimilar(Ayah ayah) => _candidates(ayah).isNotEmpty;
+
+  /// هل توجد آية شبيهة بقوة؟ أي تشارك الآية عبارة متتالية من
+  /// [strongMinPhraseWords] كلمات فأكثر مع آية أخرى. يفحص أطول
+  /// عبارة مشتركة مع كل مرشح (لا أعلى درجة فقط، فقد يتصدر
+  /// الترتيب مرشح بعبارة أقصر) ويتوقف عند أول تطابق قوي.
+  /// الآيات الأقصر من الحد لا تُعدّ قوية أبداً، بما فيها الآيات
+  /// القصيرة جداً التي يطابقها مسار الكلمة النادرة في [hasSimilar].
+  bool hasStrongSimilar(Ayah ayah) {
+    final targetWords = _ayahWords[ayah.number] ?? _wordsOf(ayah);
+    if (targetWords.length < strongMinPhraseWords) return false;
+    for (final number in _candidates(ayah)) {
+      final words = _ayahWords[number]!;
+      if (_longestCommonPhrase(targetWords, words).length >=
+          strongMinPhraseWords) {
+        return true;
+      }
+    }
+    return false;
+  }
 
   /// الآيات الشبيهة لآية ما، مرتبة بالأقوى أولاً.
   List<SimilarAyah> findSimilar(Ayah target, {int limit = maxResults}) {

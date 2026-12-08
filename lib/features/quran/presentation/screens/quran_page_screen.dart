@@ -17,6 +17,7 @@ import '../../data/tafsir_service.dart';
 import '../../domain/quran_models.dart';
 import '../../domain/quran_text.dart';
 import '../providers/quran_providers.dart';
+import '../widgets/mutashabihat_dot.dart';
 import '../widgets/mutashabihat_sheet.dart';
 import '../widgets/surah_end_ornament.dart';
 import '../widgets/surah_revelation_icon.dart';
@@ -3113,6 +3114,12 @@ class _PageContent extends ConsumerWidget {
     final bookmarks = ref.watch(bookmarksProvider);
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
+    // أرقام الآيات في هذه الصفحة التي لها متشابهات (نقطة زرقاء
+    // قبل نص كل منها). تُحسب مرة واحدة للصفحة، والنتيجة محفوظة
+    // مؤقتاً داخل mutashabihatAyahNumbers، فإعادة البناء لا
+    // تعيد الحساب. والبسملة ليست آية فلا تدخل هنا أصلاً.
+    final similarNumbers = mutashabihatAyahNumbers(data, ayahs);
+
     // Group contiguous ayahs on this page by their Surah
     final groups = <List<Ayah>>[];
     List<Ayah> currentGroup = [];
@@ -3163,6 +3170,8 @@ class _PageContent extends ConsumerWidget {
                         runSpacing: 8,
                         children: [
                           for (final ayah in group) ...[
+                            if (similarNumbers.contains(ayah.number))
+                              const MutashabihatDot(),
                             ..._buildRecitationWordWidgets(
                               ayah: ayah,
                               surah: data.surah(ayah.surahNumber),
@@ -3182,6 +3191,8 @@ class _PageContent extends ConsumerWidget {
                       TextSpan(
                         children: [
                           for (final ayah in group) ...[
+                            if (similarNumbers.contains(ayah.number))
+                              mutashabihatDotSpan,
                             _buildAyahTextSpan(
                               ayah: ayah,
                               isActive: activeAyahNumber == ayah.number,
