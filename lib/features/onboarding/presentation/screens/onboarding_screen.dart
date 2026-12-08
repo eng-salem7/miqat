@@ -9,6 +9,7 @@ import '../../../../app/theme/app_theme.dart';
 import '../../../../app/widgets/miqat_widgets.dart';
 import '../../../../core/services/audio_download_service.dart';
 import '../../../hifz/data/arabic_speech_pack_service.dart';
+import '../../../hifz/data/tasmee_speech_settings.dart';
 import '../../../prayer_times/domain/prayer_city.dart';
 import '../../../prayer_times/domain/prayer_settings.dart';
 import '../../../prayer_times/presentation/providers/prayer_providers.dart';
@@ -123,13 +124,41 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
       setState(() => _packStatus = ArabicPackStatus.checking);
     }
     try {
-      final available = await _speech.initialize();
+      // التهيئة وجلب اللغات بمهلتين: بلا مهلة تعلّق حالة الحزمة
+      // على «جارٍ الفحص» إلى الأبد إن لم تردّ خدمة التعرف.
+      var initTimedOut = false;
+      final available = await TasmeeSpeechSettings.withTimeout<bool>(
+        _speech.initialize(),
+        TasmeeSpeechSettings.initTimeout,
+        () {
+          initTimedOut = true;
+          return false;
+        },
+      );
       if (!mounted) return;
+      if (initTimedOut) {
+        setState(() => _packStatus = ArabicPackStatus.unknown);
+        return;
+      }
       if (!available) {
         setState(() => _packStatus = ArabicPackStatus.unsupported);
         return;
       }
-      final locales = await _speech.locales();
+      var localesTimedOut = false;
+      final locales =
+          await TasmeeSpeechSettings.withTimeout<List<stt.LocaleName>>(
+        _speech.locales(),
+        TasmeeSpeechSettings.localesTimeout,
+        () {
+          localesTimedOut = true;
+          return const <stt.LocaleName>[];
+        },
+      );
+      if (!mounted) return;
+      if (localesTimedOut) {
+        setState(() => _packStatus = ArabicPackStatus.unknown);
+        return;
+      }
       final hasArabic =
           locales.any((locale) => locale.localeId.startsWith('ar'));
       if (!mounted) return;

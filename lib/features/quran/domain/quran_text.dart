@@ -99,6 +99,76 @@ String toArabicDigits(int number) =>
 String ayahEndMarker(int ayahNumberInSurah) =>
     '۝${toArabicDigits(ayahNumberInSurah)}';
 
+/// كلمات البسملة بعد التطبيع (انظر [normalizeArabic]).
+///
+/// البسملة ليست آية — عدا الفاتحة حيث هي الآية رقم 1 — فهي ترويسة
+/// غير مرقّمة في بداية كل سورة عدا التوبة. في بيانات القرآن
+/// (AlQuranCloud) تكون ملصوقة بنص الآية 1، وتُفصل عند القراءة
+/// (انظر [splitLeadingBasmala]).
+///
+/// ملاحظة عن «الرحمان»: الرسم العثماني «ٱلرَّحْمَٰنِ» فيه ألف
+/// خنجرية تُطبَّع إلى ألف كاملة، فيصير «الرحمان» بعد التطبيع،
+/// بينما الإملاء المنطوق المعتاد «الرحمن» بلا ألف — لذلك تُقارن
+/// كلمات البسملة دون الألفات (انظر [_basmalaWordMatches]).
+const List<String> basmalaNormalizedWords = ['بسم', 'الله', 'الرحمان', 'الرحيم'];
+
+/// هل تطابق [word] كلمة البسملة [expected]؟ تطابق تام، أو تطابق
+/// بعد حذف كل الألفات — لأن الرسم العثماني والإملاء اليومي
+/// يختلفان في بعض المدود (مثل «الرحمان» مقابل «الرحمن»).
+bool _basmalaWordMatches(String word, String expected) {
+  if (word == expected) return true;
+  return word.replaceAll('ا', '') == expected.replaceAll('ا', '');
+}
+
+/// يفصل بسملة بادئة عن نص آية، إن وُجدت.
+///
+/// يقارن الكلمات الأربع الأولى بعد التطبيع، فيقبل كل صيغ الرسم
+/// العثماني للبسملة (مثل «بِّسْمِ» في سورتي التين والقدر مقابل
+/// «بِسْمِ» في بقية السور)، ويعيد البسملة بنصّها الأصلي كما وردت
+/// في البيانات لتُعرض كترويسة، وبقية النص كما هو دون تغيير
+/// (تُحفظ المسافات الأصلية في البقية).
+///
+/// إن كان النص كله هو البسملة وحدها (الفاتحة آية 1) أو لم يبدأ
+/// ببسملة أصلاً (التوبة آية 1) يعيد `basmala: null` والنص كما هو
+/// بعد إزالة حرف BOM ‏(U+FEFF) من أوله.
+({String? basmala, String text}) splitLeadingBasmala(String text) {
+  final clean = text.replaceAll('\uFEFF', '');
+  final matches = RegExp(r'\S+').allMatches(clean).toList();
+  if (matches.length <= basmalaNormalizedWords.length) {
+    return (basmala: null, text: clean.trim());
+  }
+  for (var i = 0; i < basmalaNormalizedWords.length; i++) {
+    if (!_basmalaWordMatches(
+        normalizeArabic(matches[i].group(0)!), basmalaNormalizedWords[i])) {
+      return (basmala: null, text: clean.trim());
+    }
+  }
+  final rest = clean.substring(matches[basmalaNormalizedWords.length].start).trim();
+  if (rest.isEmpty) {
+    return (basmala: null, text: clean.trim());
+  }
+  return (
+    basmala: clean.substring(0, matches[basmalaNormalizedWords.length - 1].end).trim(),
+    text: rest,
+  );
+}
+
+/// يحذف كلمات بسملة بادئة من كلمات منطوقة مطبَّعة (تسميع).
+///
+/// يُستخدم عندما يبدأ المستخدم التسميع من أول سورة لها بسملة:
+/// البسملة تُقال عند بداية السورة لكنها ليست من الآية 1، فلا
+/// تُحسب خطأً إن نطقها المستخدم. يحذف أطول بادئة مطابقة من
+/// البسملة (حتى لو نطق جزءاً منها فقط ثم توقف)، ويعيد البقية.
+List<String> stripLeadingBasmalaWords(List<String> normalizedWords) {
+  var i = 0;
+  while (i < normalizedWords.length &&
+      i < basmalaNormalizedWords.length &&
+      _basmalaWordMatches(normalizedWords[i], basmalaNormalizedWords[i])) {
+    i++;
+  }
+  return normalizedWords.sublist(i);
+}
+
 /// يحوّل الأرقام الغربية (0-9) داخل نص إلى أرقام عربية مشرقية،
 /// ويترك بقية النص كما هو (للنسب والأحجام المنسّقة بـ toStringAsFixed).
 String convertWesternDigits(String text) => text.split('').map((c) {

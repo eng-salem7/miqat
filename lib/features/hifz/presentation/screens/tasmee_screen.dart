@@ -103,6 +103,12 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
   Timer? _speechRestartTimer;
   String _lastChunk = '';
 
+  /// هل تبدأ الجلسة الحالية بأول آية في سورة لها بسملة؟
+  /// تُحفظ عند بدء الجلسة: البسملة تُقال عند بداية السورة لكنها
+  /// ليست من الآية 1، فتُحذف كلماتها البادئة من الكلام المسموع
+  /// قبل المطابقة (انظر [_processSpeechChunk]) ولا تُحسب خطأً.
+  bool _sessionStartsWithBasmala = false;
+
   /// عدّاد أخطاء التعرف الصوتي المتتالية دون نتيجة ناجحة.
   /// عند 3 أخطاء يتوقف الصوت ويتحول تلقائياً إلى «نمط مسبار»
   /// بدل إعادة تشغيل الاستماع بلا حد. يُصفَّر عند كل نتيجة
@@ -241,6 +247,8 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
     }
     final ayahs = _buildAyahs(data);
     if (ayahs.isEmpty) return;
+    _sessionStartsWithBasmala = ayahs.first.numberInSurah == 1 &&
+        data.surah(ayahs.first.surahNumber).basmala != null;
     final tokens = RecitationEngine.buildTokens(ayahs);
     setState(() {
       _ayahs = ayahs;
@@ -424,10 +432,16 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
     try {
       for (var attempt = 0; attempt < 2; attempt++) {
         try {
-          final available = await _speech.initialize(
-            onStatus: _onSpeechStatus,
-            onError: _onSpeechError,
-            debugLogging: false,
+          // بمهلة: مكالمة المنصة بلا مهلة تعلّق إلى الأبد إن لم
+          // تردّ خدمة التعرف على الجهاز (كما حدث في صفحة القرآن).
+          final available = await TasmeeSpeechSettings.withTimeout<bool>(
+            _speech.initialize(
+              onStatus: _onSpeechStatus,
+              onError: _onSpeechError,
+              debugLogging: false,
+            ),
+            TasmeeSpeechSettings.initTimeout,
+            () => false,
           );
           if (available) {
             if (mounted) {
@@ -575,7 +589,13 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
       if (!_isSpeechAvailable) return false;
     }
     try {
-      final locales = await _speech.locales();
+      // بمهلة مثل التهيئة: locales() بلا مهلة تعلّق فحص الحزمة.
+      final locales =
+          await TasmeeSpeechSettings.withTimeout<List<stt.LocaleName>>(
+        _speech.locales(),
+        TasmeeSpeechSettings.localesTimeout,
+        () => const <stt.LocaleName>[],
+      );
       final hasArabic =
           locales.any((l) => l.localeId.startsWith('ar'));
       if (mounted) {
@@ -715,7 +735,13 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
       // بل نُخبر المستخدم ونحوّل إلى مسبار.
       String? localeToUse;
       try {
-        final locales = await _speech.locales();
+        // بمهلة مثل التهيئة: locales() بلا مهلة تعلّق بدء الجلسة.
+        final locales =
+            await TasmeeSpeechSettings.withTimeout<List<stt.LocaleName>>(
+          _speech.locales(),
+          TasmeeSpeechSettings.localesTimeout,
+          () => const <stt.LocaleName>[],
+        );
         localeToUse = TasmeeSpeechSettings.pickArabicLocale(locales);
       } catch (_) {}
       if (localeToUse == null) {
@@ -757,40 +783,94 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
       if (_onlineFallbackTried) onDevice = false;
       _listeningOnDevice = onDevice;
 
-      await _speech.listen(
-        onResult: (result) {
-          if (!mounted || !_continuousVoiceActive || _finished) return;
-          // نتيجة ناجحة: صفّر عدّاد الأخطاء المتتالية.
-          if (result.recognizedWords.isNotEmpty) {
-            _speechErrorCount = 0;
+      // بدء الاستماع بمهلة: مكالمة المنصة بلا مهلة تعلّق الزر
+      // على «جارٍ البدء» إلى الأبد إن لم تردّ الخدمة.
+      bool started;
+      try {
+        final listenResult =
+            await TasmeeSpeechSettings.withTimeout<dynamic>(
+          _speech.listen(
+            onResult: (result) {
+              if (!mounted || !_continuousVoiceActive || _finished) return;
+              // نتيجة ناجحة: صفّر عدّاد الأخطاء المتتالية.
+              if (result.recognizedWords.isNotEmpty) {
+                _speechErrorCount = 0;
+              }
+              // ثقة أفضل بديل تعرف صوتي، إن أبلغت المنصة عنها.
+              // speech_to_text 7: result.alternates[].confidence (0..1).
+              double? confidence;
+              try {
+                if (result.alternates.isNotEmpty) {
+                  confidence = result.alternates.first.confidence;
+                }
+              } catch (_) {
+                confidence = null;
+              }
+              _processSpeechChunk(
+                result.recognizedWords,
+                confidence: confidence,
+                isFinal: result.finalResult,
+              );
+            },
+            listenOptions: stt.SpeechListenOptions(
+              listenFor: const Duration(hours: 1),
+              pauseFor: const Duration(seconds: 12),
+              localeId: localeToUse,
+              listenMode: stt.ListenMode.confirmation,
+              cancelOnError: false,
+              partialResults: true,
+              autoPunctuation: false,
+              onDevice: onDevice,
+            ),
+          ),
+          TasmeeSpeechSettings.listenStartTimeout,
+          () => false,
+        );
+        started = listenResult == true;
+      } catch (e) {
+        debugPrint('Tasmee listen error: $e');
+        started = false;
+      }
+      if (!started) {
+        // بدء متأخر محتمل بعد المهلة: ألغِه كي لا يعمل
+        // الميكروفون في الخلفية دون أن يعرف المستخدم.
+        unawaited(_speech.cancel());
+        // الوضع التلقائي: فشل بدء الاستماع دون نت → جرّب
+        // الأونلاين مرة واحدة قبل التحويل إلى مسبار.
+        if (_speechMode == TasmeeSpeechMode.auto &&
+            _listeningOnDevice == true &&
+            !_onlineFallbackTried) {
+          _onlineFallbackTried = true;
+          if (mounted) {
+            setState(() {
+              _speechErrorMessage =
+                  'تعذّر بدء التعرف دون إنترنت — سأحاول أونلاين.';
+            });
           }
-          // ثقة أفضل بديل تعرف صوتي، إن أبلغت المنصة عنها.
-          // speech_to_text 7: result.alternates[].confidence (0..1).
-          double? confidence;
-          try {
-            if (result.alternates.isNotEmpty) {
-              confidence = result.alternates.first.confidence;
-            }
-          } catch (_) {
-            confidence = null;
-          }
-          _processSpeechChunk(
-            result.recognizedWords,
-            confidence: confidence,
-            isFinal: result.finalResult,
+          _scheduleSpeechRestart();
+          return;
+        }
+        _continuousVoiceActive = false;
+        if (mounted) {
+          setState(() {
+            _isSpeechListening = false;
+            _useMisbarFallback = true;
+            _speechErrorMessage =
+                'انتهت مهلة بدء التسميع الصوتي — تأكد من خدمة التعرف الصوتي (Google) وأن الميكروفون غير مستخدم من تطبيق آخر، ثم أعد المحاولة أو استخدم «نمط مسبار».';
+          });
+          _loadNextMisbarQuestion();
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                  'انتهت مهلة بدء التسميع الصوتي. تم التحويل إلى «نمط مسبار».'),
+              backgroundColor: Color(0xFF156575),
+              behavior: SnackBarBehavior.floating,
+              duration: Duration(seconds: 5),
+            ),
           );
-        },
-        listenOptions: stt.SpeechListenOptions(
-          listenFor: const Duration(hours: 1),
-          pauseFor: const Duration(seconds: 12),
-          localeId: localeToUse,
-          listenMode: stt.ListenMode.confirmation,
-          cancelOnError: false,
-          partialResults: true,
-          autoPunctuation: false,
-          onDevice: onDevice,
-        ),
-      );
+        }
+        return;
+      }
       if (mounted && !_isSpeechListening) {
         setState(() => _isSpeechListening = true);
       }
@@ -894,13 +974,22 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
       return;
     }
 
-    final spoken = RecitationEngine.normalizeSpoken(recognizedText)
+    var spoken = RecitationEngine.normalizeSpoken(recognizedText)
         // لا تُحذف الكلمات أحادية الحرف: كلمات قرآنية كاملة من حرف
         // واحد موجودة (مثل «قٓ» في أول سورة ق)، وكان فلتر الطول
         // (‎>= 2) يجعلها لا تُطابق أبداً فيتوقف التسميع عندها.
         .where((w) => w.isNotEmpty)
         .toList();
     if (spoken.isEmpty) return;
+
+    // البسملة المنطوقة في بداية سورة ليست من الآية 1: إن كانت
+    // الجلسة تبدأ بأول آية في سورة لها بسملة وما زال المؤشر عند
+    // أول كلمة، تُحذف كلمات البسملة البادئة قبل المطابقة فلا
+    // تُحسب الكلمات الأربع خطأً على أول آية.
+    if (_currentIndex == 0 && _sessionStartsWithBasmala) {
+      spoken = stripLeadingBasmalaWords(spoken);
+      if (spoken.isEmpty) return;
+    }
 
     final alignment = RecitationEngine.align(
       tokens: _tokens,

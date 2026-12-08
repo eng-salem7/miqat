@@ -38,6 +38,7 @@ class Surah {
     required this.englishNameTranslation,
     required this.revelationType,
     required this.ayahs,
+    this.basmala,
   });
 
   final int number;
@@ -46,6 +47,15 @@ class Surah {
   final String englishNameTranslation;
   final String revelationType;
   final List<Ayah> ayahs;
+
+  /// نص البسملة كما وردت في البيانات، لتُعرض كترويسة غير مرقّمة
+  /// في بداية السورة.
+  ///
+  /// البسملة ليست آية — عدا الفاتحة حيث هي الآية رقم 1 — ففي
+  /// السور 2–114 (عدا التوبة) تُفصل عن نص الآية 1 عند القراءة
+  /// وتُحفظ هنا. null في الفاتحة (البسملة فيها آية مرقّمة) وفي
+  /// التوبة (لا بسملة لها أصلاً).
+  final String? basmala;
 }
 
 /// Parsed Quran with indexes by page and juz, built once at load time.

@@ -85,16 +85,36 @@ class _PrayerTimesScreenState extends ConsumerState<PrayerTimesScreen> {
   }
 
   Future<void> _testAdhan() async {
-    await NotificationService.instance.scheduleTestAdhan();
+    final notifications = NotificationService.instance;
+    await notifications.init();
+    // إذن المنبه الدقيق أولاً: بدونه قد يتأخر تنبيه التجربة أو يصل بلا صوت
+    // فيسمع سالم «لا شيء» ويظن أن ملف الصوت نفسه معطوب.
+    final exactGranted = await notifications.requestExactAlarmPermission();
+    final exactScheduled = await notifications.scheduleTestAdhan();
     if (!mounted) return;
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    if (!exactGranted || !exactScheduled) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'المنبه الدقيق غير مفعّل: قد يتأخر الأذان أو يصل بلا صوت. '
+            'فعّله من إعدادات النظام: التطبيقات ← ميقات ← المنبّهات والتذكيرات، ثم أعد التجربة.',
+            style: TextStyle(fontFamily: 'Amiri'),
+          ),
+          duration: Duration(seconds: 6),
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: AndalusianPalette.darkPrimary,
+        ),
+      );
+      return;
+    }
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: const Text(
+      const SnackBar(
+        content: Text(
           'تم جدولة أذان تجريبي خلال 5 ثوانٍ، يمكنك قفل الشاشة للتجربة',
           style: TextStyle(fontFamily: 'Amiri'),
         ),
-        duration: const Duration(seconds: 4),
+        duration: Duration(seconds: 4),
         behavior: SnackBarBehavior.floating,
         backgroundColor: AndalusianPalette.darkPrimary,
       ),
@@ -103,18 +123,57 @@ class _PrayerTimesScreenState extends ConsumerState<PrayerTimesScreen> {
 
   Future<void> _maybeAskBatteryExemption() async {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
-    if (await BatteryOptimizationService.isExempt()) return;
     if (!mounted) return;
 
-    final cityName = ref.read(prayerCityProvider).name;
-    final allow = await showDialog<bool>(
+    // 1. تجاهل تحسين البطارية (كان الرجوع المبكر هنا يتخطى فحص المنبه
+    // الدقيق أدناه لمن كان الاستثناء ممنوحاً أصلاً).
+    final isExempt = await BatteryOptimizationService.isExempt();
+    if (!mounted) return;
+    if (!isExempt) {
+      final cityName = ref.read(prayerCityProvider).name;
+      final allow = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('تحسين أداء البطارية', style: TextStyle(fontFamily: 'Amiri')),
+          content: Text(
+            'لضمان تشغيل الأذان في وقته تماماً في $cityName حتى عند إغلاق التطبيق وقفل الشاشة، '
+            'يرجى السماح لميقات بتجاهل تحسين البطارية.',
+            style: const TextStyle(fontFamily: 'Amiri'),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('لاحقاً'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: AndalusianPalette.darkPrimary,
+              ),
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('السماح'),
+            ),
+          ],
+        ),
+      );
+
+      if (allow == true) {
+        await BatteryOptimizationService.requestExemption();
+      }
+    }
+
+    // 2. إذن المنبه الدقيق (أندرويد 12+): بدونه يسقط الأذان إلى جدولة
+    // غير دقيقة فيتأخر أو يصل بلا صوت، ولا يُطلب هذا الإذن عند التشغيل.
+    if (!mounted) return;
+    if (await NotificationService.instance.isExactAlarmGranted()) return;
+    if (!mounted) return;
+    final allowExact = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('تحسين أداء البطارية', style: TextStyle(fontFamily: 'Amiri')),
-        content: Text(
-          'لضمان تشغيل الأذان في وقته تماماً في $cityName حتى عند إغلاق التطبيق وقفل الشاشة، '
-          'يرجى السماح لميقات بتجاهل تحسين البطارية.',
-          style: const TextStyle(fontFamily: 'Amiri'),
+        title: const Text('المنبه الدقيق للأذان', style: TextStyle(fontFamily: 'Amiri')),
+        content: const Text(
+          'حتى يرفع الأذان في وقته تماماً وبصوته، يحتاج ميقات إذن «المنبّهات والتذكيرات» من النظام. '
+          'بدون هذا الإذن قد يتأخر الأذان أو يصلك بلا صوت.',
+          style: TextStyle(fontFamily: 'Amiri'),
         ),
         actions: [
           TextButton(
@@ -126,14 +185,14 @@ class _PrayerTimesScreenState extends ConsumerState<PrayerTimesScreen> {
               backgroundColor: AndalusianPalette.darkPrimary,
             ),
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('السماح'),
+            child: const Text('فتح الإعدادات'),
           ),
         ],
       ),
     );
 
-    if (allow == true) {
-      await BatteryOptimizationService.requestExemption();
+    if (allowExact == true) {
+      await NotificationService.instance.requestExactAlarmPermission();
     }
   }
 

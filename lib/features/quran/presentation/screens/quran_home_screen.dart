@@ -10,6 +10,7 @@ import '../../data/quran_repository.dart';
 import '../../domain/quran_models.dart';
 import '../../domain/quran_text.dart';
 import '../providers/quran_providers.dart';
+import '../widgets/surah_revelation_icon.dart';
 import '../../../adhkar/data/comprehensive_adhkar_data.dart';
 import '../../../adhkar/presentation/screens/adhkar_reading_screen.dart';
 import '../../../hifz/presentation/widgets/voice_search_bottom_sheet.dart';
@@ -249,7 +250,6 @@ class _QuranHomeScreenState extends ConsumerState<QuranHomeScreen> {
         if (index == 1) return _mutashabihatCard(data);
         final surah = data.surahs[index - 2];
         final isMeccan = surah.revelationType == 'Meccan';
-        final revelationIcon = isMeccan ? Icons.account_balance : Icons.mosque;
         final revelationLabel = isMeccan ? 'مكية' : 'مدنية';
         final revelationColor = isMeccan ? const Color(0xFF8C6D37) : const Color(0xFF0B3D2E);
         final progress = _pageRangeProgress(
@@ -261,22 +261,18 @@ class _QuranHomeScreenState extends ConsumerState<QuranHomeScreen> {
         return ListTile(
           leading: CircleAvatar(
             backgroundColor: revelationColor.withAlpha(25),
-            child: Icon(
-              revelationIcon,
-              color: revelationColor,
-              size: 20,
-            ),
+            child: SurahRevelationIcon(isMeccan: isMeccan, size: 26),
           ),
           title: Text(
             surah.name,
-            style: const TextStyle(fontFamily: 'Uthmani', fontSize: 20),
+            style: const TextStyle(fontFamily: 'Uthmani', fontSize: 22),
           ),
           subtitle: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 children: [
-                  Icon(revelationIcon, size: 14, color: revelationColor),
+                  SurahRevelationIcon(isMeccan: isMeccan, size: 14),
                   const SizedBox(width: 4),
                   Text(
                     'سورة ${toArabicDigits(surah.number)} · $revelationLabel · ${toArabicDigits(surah.ayahs.length)} آية',

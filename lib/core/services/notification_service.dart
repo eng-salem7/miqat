@@ -11,7 +11,11 @@ class NotificationService {
   NotificationService._();
   static final NotificationService instance = NotificationService._();
 
-  static const String adhanChannelId = 'miqat_adhan_channel_v3';
+  // قناة الأذان v4: رُفعت نسختها لأن أندرويد لا يحدّث قناة أُنشئت من قبل.
+  // القناة v3 أُنشئت على الأجهزة قبل وجود ملف adhan.mp3 أصلاً (أُضيف بعدها)،
+  // فبقيت بلا صوت مهما تغيّر الكود؛ النسخة الجديدة تجبر النظام على إنشاء
+  // قناة جديدة بالصوت الصحيح.
+  static const String adhanChannelId = 'miqat_adhan_channel_v4';
   static const String reminderChannelId = 'post_prayer_channel';
   static const String reviewChannelId = 'hifz_review_channel';
 
@@ -44,7 +48,7 @@ class NotificationService {
     final android = _plugin.resolvePlatformSpecificImplementation<
         AndroidFlutterLocalNotificationsPlugin>();
 
-    // Channel 1: Exact Adhan Alarm with Custom Sound (miqat_adhan_channel_v3)
+    // Channel 1: Exact Adhan Alarm with Custom Sound (miqat_adhan_channel_v4)
     await android?.createNotificationChannel(
       const AndroidNotificationChannel(
         adhanChannelId,
@@ -92,6 +96,34 @@ class NotificationService {
         ?.requestNotificationsPermission();
   }
 
+  /// هل يسمح النظام حالياً بجدولة منبهات دقيقة (أندرويد 12+، إذن
+  /// SCHEDULE_EXACT_ALARM)؟ فحص صامت بلا أي واجهة. خارج أندرويد يُرجع true.
+  Future<bool> isExactAlarmGranted() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return true;
+    try {
+      final android = _plugin.resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>();
+      return await android?.canScheduleExactNotifications() ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// يطلب إذن المنبه الدقيق من النظام (أندرويد 12+). يفتح صفحة إعدادات
+  /// النظام «المنبّهات والتذكيرات» إن لم يكن الإذن ممنوحاً، ويُرجع true
+  /// فقط إن صار الإذن ممنوحاً. بلا الإذن تسقط جدولة exactAllowWhileIdle
+  /// إلى inexact فيتأخر الأذان أو يصل بلا صوت.
+  Future<bool> requestExactAlarmPermission() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return true;
+    try {
+      final android = _plugin.resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>();
+      return await android?.requestExactAlarmsPermission() ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Cold start notification launch payload.
   Future<String?> initialPayload() async {
     if (kIsWeb) return null;
@@ -103,13 +135,16 @@ class NotificationService {
   }
 
   /// Schedules an exact Adhan notification at [scheduledTime] with custom adhan.mp3 sound.
-  Future<void> schedulePrayerAdhan({
+  /// Returns true when the exact alarm was scheduled, false when it fell
+  /// back to an inexact schedule (e.g. exact-alarm permission denied) or
+  /// when the time is not in the future.
+  Future<bool> schedulePrayerAdhan({
     required int id,
     required String prayerName,
     required DateTime scheduledTime,
   }) async {
-    if (kIsWeb) return;
-    if (!scheduledTime.isAfter(DateTime.now())) return;
+    if (kIsWeb) return false;
+    if (!scheduledTime.isAfter(DateTime.now())) return false;
 
     final tzScheduledTime = tz.TZDateTime.from(scheduledTime, tz.local);
 
@@ -145,6 +180,7 @@ class NotificationService {
         androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
         payload: AppConstants.prayerTimesRoute,
       );
+      return true;
     } catch (e) {
       debugPrint('Exact alarm scheduling failed, falling back to inexact: $e');
       try {
@@ -158,12 +194,18 @@ class NotificationService {
           payload: AppConstants.prayerTimesRoute,
         );
       } catch (_) {}
+      return false;
     }
   }
 
   /// Schedules a 5-second test notification so the user can verify the adhan sound on lock screen.
-  Future<void> scheduleTestAdhan() async {
-    if (kIsWeb) return;
+  /// Returns true when the exact test alarm was scheduled, false when it
+  /// fell back to inexact (exact-alarm permission denied).
+  Future<bool> scheduleTestAdhan() async {
+    if (kIsWeb) return false;
+    // التهيئة هنا عمداً: زر التجربة قد يُضغط قبل اكتمال التهيئة الخلفية
+    // في main، وبدونها تُجدول التجربة قبل إنشاء القناة بالصوت.
+    await init();
     final scheduledTime = tz.TZDateTime.now(tz.local).add(const Duration(seconds: 5));
 
     const androidDetails = AndroidNotificationDetails(
@@ -198,6 +240,7 @@ class NotificationService {
         androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
         payload: AppConstants.prayerTimesRoute,
       );
+      return true;
     } catch (e) {
       debugPrint('Test alarm exact scheduling failed, falling back: $e');
       try {
@@ -211,6 +254,7 @@ class NotificationService {
           payload: AppConstants.prayerTimesRoute,
         );
       } catch (_) {}
+      return false;
     }
   }
 
@@ -278,11 +322,19 @@ class NotificationService {
       visibility: NotificationVisibility.public,
     );
 
+    // كان هذا المسار بلا تفاصيل iOS إطلاقاً فيصدر الإشعار صامتاً على آيفون.
+    const iosDetails = DarwinNotificationDetails(
+      sound: 'adhan.caf',
+      presentAlert: true,
+      presentBadge: true,
+      presentSound: true,
+    );
+
     await _plugin.show(
       id,
       'حان الآن وقت صلاة $prayerName',
       'حيّ على الصلاة، حيّ على الفلاح',
-      const NotificationDetails(android: androidDetails),
+      const NotificationDetails(android: androidDetails, iOS: iosDetails),
       payload: AppConstants.prayerTimesRoute,
     );
   }

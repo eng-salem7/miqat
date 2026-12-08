@@ -18,9 +18,12 @@ import '../../domain/quran_models.dart';
 import '../../domain/quran_text.dart';
 import '../providers/quran_providers.dart';
 import '../widgets/mutashabihat_sheet.dart';
+import '../widgets/surah_end_ornament.dart';
+import '../widgets/surah_revelation_icon.dart';
 import 'quran_audio_manager_screen.dart';
 import '../../../../services/misbar_recitation_service.dart';
 import '../../../hifz/data/arabic_normalizer.dart';
+import '../../../hifz/data/arabic_speech_pack_service.dart';
 import '../../../hifz/data/tasmee_speech_settings.dart';
 import '../../../hifz/data/mistakes_store.dart';
 import '../../../hifz/domain/memorization_models.dart';
@@ -108,6 +111,11 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
   bool _isSpeechAvailable = false;
   bool _speechInitializing = false;
   bool _isStartingListening = false;
+  // وضع التعرف المحفوظ (تلقائي افتراضياً) — كان مسار هذه الصفحة
+  // يتجاهله تماماً ويختار دون نت دائماً عند وجود عربية في locales().
+  TasmeeSpeechMode _speechMode = TasmeeSpeechMode.auto;
+  // رسالة الخطأ الأخيرة لتهيئة/بدء التعرف، تُعرض للمستخدم.
+  String? _speechErrorMessage;
   Timer? _speechRestartTimer;
   bool _continuousVoiceActive = false; // Remains true until user manually taps "إيقاف"
   // عدّاد أخطاء التعرف المتتالية: عند 3 أخطاء يُوقف الصوت ويُحوَّل
@@ -122,9 +130,15 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
   Timer? _mistakeAlertTimer;
   String _lastTriggeredMistakeSpoken = '';
 
-  /// يهيّئ التعرف الصوتي قبل أي استماع، مع إعادة محاولة واحدة.
-  /// يعيد true عند النجاح وfalse عند الفشل (كان الفشل صامتاً
-  /// debugPrint فقط).
+  /// يهيّئ التعرف الصوتي قبل أي استماع، مع إعادة محاولة واحدة
+  /// ومهلة 10 ثوانٍ لكل محاولة.
+  ///
+  /// بلا مهلة كان `initialize()` يعلق إلى الأبد إن لم تردّ خدمة
+  /// التعرف على الجهاز، فيبقى زر التسميع على «إيقاف» بلا أي خطأ.
+  /// عند انتهاء المهلة تُعامل المحاولة كفاشلة ولا تُعاد فوراً
+  /// (خدمة معلّقة لن تتعافى خلال 500ms)؛ أما الفشل السريع فيُعاد
+  /// مرة واحدة. يعيد true عند النجاح، وfalse مع رسالة عربية
+  /// واضحة في [_speechErrorMessage] عند الفشل.
   Future<bool> _initSpeechRecognizer() async {
     if (_isSpeechAvailable) return true;
     if (_speechInitializing) {
@@ -137,31 +151,44 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
     }
     _speechInitializing = true;
     try {
+      var timedOut = false;
       for (var attempt = 0; attempt < 2; attempt++) {
         try {
-          final available = await _speech.initialize(
-            onStatus: _onSpeechStatus,
-            onError: _onSpeechError,
-            debugLogging: false,
+          final available = await TasmeeSpeechSettings.withTimeout(
+            _speech.initialize(
+              onStatus: _onSpeechStatus,
+              onError: _onSpeechError,
+              debugLogging: false,
+            ),
+            TasmeeSpeechSettings.initTimeout,
+            () => false,
           );
           if (available) {
             if (mounted) {
               setState(() {
                 _isSpeechAvailable = true;
+                _speechErrorMessage = null;
               });
             }
             return true;
           }
+        } on TimeoutException {
+          timedOut = true;
+          debugPrint('Speech init timed out (attempt $attempt)');
+          break;
         } catch (e) {
           debugPrint('Speech init error (attempt $attempt): $e');
         }
-        if (attempt == 0) {
+        if (attempt == 0 && !timedOut) {
           await Future.delayed(const Duration(milliseconds: 500));
         }
       }
       if (mounted) {
         setState(() {
           _isSpeechAvailable = false;
+          _speechErrorMessage = timedOut
+              ? 'انتهت مهلة تهيئة التعرف الصوتي (10 ثوانٍ) دون رد من خدمة التعرف على الجهاز — تأكد من وجود خدمة التعرف الصوتي (Google) وأنها محدّثة، ثم أعد المحاولة.'
+              : 'تعذّرت تهيئة التعرف الصوتي على هذا الجهاز — تأكد من وجود خدمة التعرف الصوتي (Google) ومنح إذن الميكروفون، ثم أعد المحاولة.';
         });
       }
       return false;
@@ -175,7 +202,9 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
     if (!mounted) return;
 
     if (status == 'listening') {
-      if (!_isSpeechListening) {
+      // لا تُظهر «يستمع» إن ألغى المستخدم البدء أثناء انتظار
+      // التهيئة — وإلا يبقى الزر على «إيقاف» بعد الإلغاء.
+      if (_continuousVoiceActive && !_isSpeechListening) {
         setState(() => _isSpeechListening = true);
       }
     } else if (status == 'notListening' || status == 'done') {
@@ -314,7 +343,7 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
     _currentPageTokens = [];
     int globalIdx = 0;
     for (final ayah in pageAyahs) {
-      final words = _PageContent.getAyahDisplayText(ayah).split(RegExp(r'\s+'));
+      final words = ayah.text.split(RegExp(r'\s+'));
       for (int i = 0; i < words.length; i++) {
         final w = words[i].trim();
         if (w.isEmpty) continue;
@@ -374,133 +403,213 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
 
     _isStartingListening = true;
     _ensurePageTokens(pageAyahs);
-
-    if (!_isSpeechAvailable) {
-      await _initSpeechRecognizer();
-      if (!_isSpeechAvailable) {
-        _continuousVoiceActive = false;
-        _isStartingListening = false;
-        if (mounted) {
-          final qData = ref.read(quranDataProvider).valueOrNull;
-          setState(() {
-            _isSpeechListening = false;
-            _isMisbarActive = true;
-          });
-          if (qData != null) {
-            _loadNextMisbarQuestion(pageAyahs, qData);
-          }
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('تعذّرت تهيئة التعرف الصوتي على هذا الجهاز. تم التحويل إلى «نمط مسبار».'),
-              backgroundColor: Color(0xFF156575),
-              behavior: SnackBarBehavior.floating,
-              duration: Duration(seconds: 4),
-            ),
-          );
-        }
-        return;
-      }
-    }
+    // أظهر حالة «جارٍ البدء…» على الزر فوراً؛ حالة مؤقتة تنتهي
+    // حتماً بمهلة، فلا يبقى الزر عالقاً أبداً.
+    if (mounted) setState(() {});
 
     try {
-      // اللغة: عربية فعلاً من المتاح على الجهاز؛ إن لم توجد عربية
-      // أصلاً فلا نبدأ استماعاً سيفشل.
-      String? localeToUse;
-      try {
-        final locales = await _speech.locales();
-        localeToUse = TasmeeSpeechSettings.pickArabicLocale(locales);
-      } catch (_) {}
-      if (localeToUse == null) {
-        _continuousVoiceActive = false;
-        _isStartingListening = false;
-        if (mounted) {
-          final qData = ref.read(quranDataProvider).valueOrNull;
-          setState(() {
-            _isSpeechListening = false;
-            _isMisbarActive = true;
-          });
-          if (qData != null) {
-            _loadNextMisbarQuestion(pageAyahs, qData);
-          }
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('لا توجد لغة عربية في التعرف الصوتي على هذا الجهاز. تم التحويل إلى «نمط مسبار».'),
-              backgroundColor: Color(0xFF156575),
-              behavior: SnackBarBehavior.floating,
-              duration: Duration(seconds: 4),
-            ),
+      // 1) التهيئة — بمهلة 10 ثوانٍ (كانت بلا مهلة فتعلق).
+      if (!_isSpeechAvailable) {
+        final ok = await _initSpeechRecognizer();
+        if (!ok) {
+          _failVoiceStart(
+            pageAyahs,
+            _speechErrorMessage ??
+                'تعذّرت تهيئة التعرف الصوتي على هذا الجهاز.',
           );
+          return;
         }
+      }
+      if (!_continuousVoiceActive || !mounted) return;
+
+      // 2) اللغات — مكالمة واحدة بمهلة 5 ثوانٍ (كانت مكالمتين
+      // بلا مهلة). وجود عربية في القائمة يعني أن الخدمة تدعمها،
+      // لا أن حزمة دون نت مثبّتة — لذا تُستخدم للقرار فقط.
+      List<stt.LocaleName> locales = const [];
+      try {
+        locales = await TasmeeSpeechSettings.withTimeout(
+          _speech.locales(),
+          TasmeeSpeechSettings.localesTimeout,
+          () => <stt.LocaleName>[],
+        );
+      } catch (_) {
+        locales = const [];
+      }
+      final localeToUse =
+          TasmeeSpeechSettings.pickArabicLocale(locales);
+      final hasArabic = localeToUse != null;
+      if (localeToUse == null) {
+        _failVoiceStart(
+          pageAyahs,
+          'لا توجد لغة عربية في التعرف الصوتي على هذا الجهاز — أضف العربية من إعدادات النظام أو استخدم «نمط مسبار».',
+        );
         return;
       }
+      if (!_continuousVoiceActive || !mounted) return;
 
-      // الوضع التلقائي: دون نت إن كانت العربية متاحة، وإلا
-      // أونلاين عند وجود إنترنت (كان onDevice: true دائماً).
-      var onDevice = true;
-      try {
-        final locales = await _speech.locales();
-        final hasArabic =
-            TasmeeSpeechSettings.pickArabicLocale(locales) != null;
-        final online = await TasmeeSpeechSettings.hasInternet();
-        onDevice = hasArabic ? true : (online ? false : true);
-      } catch (_) {}
+      // 3) الوضع المحفوظ والاتصال: دون نت إن كانت الحزمة مثبّتة،
+      // وإلا أونلاين عند وجود إنترنت (كان الكود يتجاهل الوضع
+      // المحفوظ ويختار دون نت دائماً عند وجود عربية في القائمة،
+      // مع أن وجودها لا يعني أن الحزمة مثبّتة).
+      final online = await _hasInternetSafe();
+      var onDevice = TasmeeSpeechSettings.resolveOnDevice(
+        mode: _speechMode,
+        offlinePackAvailable: hasArabic,
+        onlineAvailable: online,
+      );
       if (_onlineFallbackTried) onDevice = false;
       _listeningOnDevice = onDevice;
 
-      await _speech.listen(
-        onResult: (result) {
-          if (!mounted || !_continuousVoiceActive) return;
-          // نتيجة ناجحة: صفّر عدّاد الأخطاء المتتالية.
-          if (result.recognizedWords.isNotEmpty) {
-            _speechErrorCount = 0;
-          }
-          _lastSpokenWords = result.recognizedWords;
-          _processSpeechRecitation(result.recognizedWords, pageAyahs);
-        },
-        listenOptions: stt.SpeechListenOptions(
-          listenFor: const Duration(hours: 1),
-          pauseFor: const Duration(seconds: 12),
-          localeId: localeToUse,
-          listenMode: stt.ListenMode.confirmation, // Ultra-fast streaming partial recognition!
-          cancelOnError: false,
-          partialResults: true,
-          autoPunctuation: false, // Turn off punctuation latency
-          onDevice: onDevice, // تلقائي: دون نت إن أمكن، وإلا أونلاين
-        ),
-      );
-      if (mounted && !_isSpeechListening) {
-        setState(() => _isSpeechListening = true);
-      }
-    } catch (e) {
-      debugPrint('Speech listen call error: $e');
-      // فشل بدء الاستماع دون نت → جرّب الأونلاين مرة واحدة.
-      if (_listeningOnDevice && !_onlineFallbackTried) {
-        _onlineFallbackTried = true;
-        _scheduleSpeechRestart();
+      // 4) بوابة الحزمة قبل بدء استماع نعرف أنه سيفشل.
+      if (_speechMode == TasmeeSpeechMode.offlineOnly && !hasArabic) {
+        _failVoiceStart(
+          pageAyahs,
+          'وضع «دون إنترنت فقط» يحتاج الحزمة العربية مثبّتة على الجهاز — نزّلها من إعدادات النظام أو بدّل الوضع إلى «تلقائي».',
+          showPackAction: true,
+        );
         return;
       }
-      _continuousVoiceActive = false;
-      if (mounted) {
-        final qData = ref.read(quranDataProvider).valueOrNull;
-        setState(() {
-          _isSpeechListening = false;
-          _isMisbarActive = true;
-        });
-        if (qData != null) {
-          _loadNextMisbarQuestion(pageAyahs, qData);
-        }
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-                '${TasmeeSpeechSettings.describeError(e)} تم التحويل إلى «نمط مسبار» واللمس التفاعلي.'),
-            backgroundColor: const Color(0xFF156575),
-            behavior: SnackBarBehavior.floating,
-            duration: const Duration(seconds: 5),
-          ),
+      if (_speechMode == TasmeeSpeechMode.auto &&
+          !hasArabic &&
+          !online) {
+        _failVoiceStart(
+          pageAyahs,
+          'لا حزمة عربية دون إنترنت ولا اتصال بالإنترنت — نزّل الحزمة العربية من إعدادات النظام أو اتصل بالإنترنت ثم أعد المحاولة.',
+          showPackAction: true,
         );
+        return;
+      }
+      if (_speechMode == TasmeeSpeechMode.onlineOnly && !online) {
+        _failVoiceStart(
+          pageAyahs,
+          'وضع التسميع «أونلاين فقط» يحتاج إنترنت — تحقق من الاتصال أو بدّل الوضع إلى «تلقائي».',
+        );
+        return;
+      }
+      if (!_continuousVoiceActive || !mounted) return;
+
+      // 5) بدء الاستماع — بمهلة 10 ثوانٍ (كانت مكالمة المنصة
+      // بلا مهلة فتعلق إلى الأبد على بعض الأجهزة).
+      bool started;
+      try {
+        // listen() يعيد Future<dynamic>، لذا تُقرأ النتيجة
+        // بمقارنتها بـ true.
+        final listenResult = await TasmeeSpeechSettings.withTimeout<dynamic>(
+          _speech.listen(
+            onResult: (result) {
+              if (!mounted || !_continuousVoiceActive) return;
+              // نتيجة ناجحة: صفّر عدّاد الأخطاء المتتالية.
+              if (result.recognizedWords.isNotEmpty) {
+                _speechErrorCount = 0;
+              }
+              _lastSpokenWords = result.recognizedWords;
+              _processSpeechRecitation(result.recognizedWords, pageAyahs);
+            },
+            listenOptions: stt.SpeechListenOptions(
+              listenFor: const Duration(hours: 1),
+              pauseFor: const Duration(seconds: 12),
+              localeId: localeToUse,
+              listenMode: stt.ListenMode.confirmation, // Ultra-fast streaming partial recognition!
+              cancelOnError: false,
+              partialResults: true,
+              autoPunctuation: false, // Turn off punctuation latency
+              onDevice: onDevice, // تلقائي: دون نت إن أمكن، وإلا أونلاين
+            ),
+          ),
+          TasmeeSpeechSettings.listenStartTimeout,
+          () => false,
+        );
+        started = listenResult == true;
+      } catch (e) {
+        debugPrint('Speech listen call error: $e');
+        started = false;
+      }
+      if (!started) {
+        // بدء متأخر محتمل بعد المهلة: ألغِه كي لا يعمل
+        // الميكروفون في الخلفية دون أن يعرف المستخدم.
+        unawaited(_speech.cancel());
+        // فشل بدء الاستماع دون نت → جرّب الأونلاين مرة واحدة.
+        if (onDevice &&
+            _speechMode == TasmeeSpeechMode.auto &&
+            !_onlineFallbackTried) {
+          _onlineFallbackTried = true;
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text(
+                    'تعذّر بدء التعرف دون إنترنت — سأحاول أونلاين.'),
+                behavior: SnackBarBehavior.floating,
+                duration: Duration(seconds: 3),
+              ),
+            );
+          }
+          _scheduleSpeechRestart();
+          return;
+        }
+        _failVoiceStart(
+          pageAyahs,
+          'تعذّر بدء التسميع الصوتي — تأكد من خدمة التعرف الصوتي (Google) وأن الميكروفون غير مستخدم من تطبيق آخر، ثم أعد المحاولة أو استخدم «نمط مسبار».',
+        );
+        return;
+      }
+      if (mounted && _continuousVoiceActive && !_isSpeechListening) {
+        setState(() => _isSpeechListening = true);
       }
     } finally {
       _isStartingListening = false;
+      if (mounted) setState(() {});
+    }
+  }
+
+  /// ينهي محاولة بدء تسميع فاشلة: يعيد الزر إلى «تسميع صوتي»
+  /// (لا يبقى عالقاً على «إيقاف»)، ويعرض السبب الحقيقي، ويحوّل
+  /// إلى «نمط مسبار» كبديل يعمل دائماً دون صوت.
+  void _failVoiceStart(
+    List<Ayah> pageAyahs,
+    String message, {
+    bool showPackAction = false,
+  }) {
+    _continuousVoiceActive = false;
+    if (!mounted) return;
+    final qData = ref.read(quranDataProvider).valueOrNull;
+    setState(() {
+      _isSpeechListening = false;
+      _isMisbarActive = true;
+    });
+    if (qData != null) {
+      _loadNextMisbarQuestion(pageAyahs, qData);
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('$message تم التحويل إلى «نمط مسبار».'),
+        backgroundColor: const Color(0xFF156575),
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 5),
+        action: showPackAction
+            ? SnackBarAction(
+                label: 'تنزيل الحزمة',
+                textColor: Colors.white,
+                onPressed: () {
+                  unawaited(ArabicSpeechPackService.instance
+                      .openDownloadSettings());
+                },
+              )
+            : null,
+      ),
+    );
+  }
+
+  /// فحص اتصال بمهلة 3 ثوانٍ — `checkConnectivity` لا يعلق
+  /// عادة، لكن لا نترك مسار البدء معلقاً على أي استدعاء.
+  Future<bool> _hasInternetSafe() async {
+    try {
+      return await TasmeeSpeechSettings.withTimeout(
+        TasmeeSpeechSettings.hasInternet(),
+        TasmeeSpeechSettings.connectivityTimeout,
+        () => false,
+      );
+    } catch (_) {
+      return false;
     }
   }
 
@@ -509,11 +618,27 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
     _ensurePageTokens(pageAyahs);
     if (_currentPageTokens.isEmpty || _currentWordIndex >= _currentPageTokens.length) return;
 
-    final normalizedSpoken = ArabicNormalizer.normalize(recognizedText)
+    var normalizedSpoken = ArabicNormalizer.normalize(recognizedText)
         .split(RegExp(r'\s+'))
         .where((w) => w.isNotEmpty)
         .toList();
     if (normalizedSpoken.isEmpty) return;
+
+    // البسملة المنطوقة في بداية سورة ليست من الآية 1 ولا تُحسب
+    // خطأً: إن كان المؤشر ما زال عند أول كلمة في الصفحة وكانت
+    // الصفحة تبدأ بأول آية في سورة لها بسملة، تُحذف كلمات
+    // البسملة البادئة من الكلام المسموع قبل المطابقة.
+    if (_currentWordIndex == 0 && _currentPageTokens.isNotEmpty) {
+      final firstAyah = _currentPageTokens.first.ayah;
+      final qData = ref.read(quranDataProvider).valueOrNull;
+      final startsWithBasmala = firstAyah.numberInSurah == 1 &&
+          qData != null &&
+          qData.surah(firstAyah.surahNumber).basmala != null;
+      if (startsWithBasmala) {
+        normalizedSpoken = stripLeadingBasmalaWords(normalizedSpoken);
+        if (normalizedSpoken.isEmpty) return;
+      }
+    }
 
     int scanIdx = _currentWordIndex;
     int spokenStart = 0;
@@ -762,7 +887,7 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
       SnackBar(
         content: Text(
           _isRecitationMode
-              ? 'تم تفعيل وضع التسميع للصفحة ${toArabicDigits(_currentPage)} (أوفلاين بدون نت ⚡). الكلمات مخفية، انقر لكشفها أو استخدم نمط مسبار أو التسميع الصوتي.'
+              ? 'تم تفعيل وضع التسميع للصفحة ${toArabicDigits(_currentPage)}. الكلمات مخفية، انقر لكشفها أو استخدم نمط مسبار أو التسميع الصوتي.'
               : 'تم إيقاف وضع التسميع والعودة للقراءة العادية.',
           style: const TextStyle(fontFamily: 'Amiri'),
         ),
@@ -811,7 +936,7 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
 
     final targetToken = _currentPageTokens[_currentWordIndex];
     final surah = qData.surah(targetToken.ayah.surahNumber);
-    final wordsInAyah = _PageContent.getAyahDisplayText(targetToken.ayah)
+    final wordsInAyah = targetToken.ayah.text
         .split(RegExp(r'\s+'))
         .where((w) => w.isNotEmpty)
         .toList();
@@ -939,6 +1064,11 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
     super.initState();
     _speech = stt.SpeechToText();
     _initSpeechRecognizer();
+    // وضع التعرف الذي اختاره المستخدم (من شاشة التسميع) — يُحمل
+    // مرة واحدة عند فتح الصفحة، والافتراضي تلقائي.
+    unawaited(TasmeeSpeechSettings.loadMode().then((mode) {
+      if (mounted) setState(() => _speechMode = mode);
+    }));
     _currentPage = widget.initialPage;
     _isRecitationMode = widget.startRecitation;
     _controller = PageController(initialPage: widget.initialPage - 1);
@@ -2299,12 +2429,23 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                     ),
-                    icon: Icon(
-                      (_isSpeechListening || _continuousVoiceActive) ? Icons.mic_rounded : Icons.mic_none_rounded,
-                      size: 16,
-                    ),
+                    icon: _isStartingListening
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : Icon(
+                            (_isSpeechListening || _continuousVoiceActive) ? Icons.mic_rounded : Icons.mic_none_rounded,
+                            size: 16,
+                          ),
                     label: Text(
-                      (_isSpeechListening || _continuousVoiceActive) ? 'إيقاف' : 'تسميع صوتي',
+                      _isStartingListening
+                          ? 'جارٍ البدء…'
+                          : ((_isSpeechListening || _continuousVoiceActive) ? 'إيقاف' : 'تسميع صوتي'),
                       style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11),
                     ),
                     onPressed: () => _toggleVoiceRecitation(pageAyahs),
@@ -2964,26 +3105,8 @@ class _PageContent extends ConsumerWidget {
   final VoidCallback? onUnreachedWordTap;
   final void Function(RecitationWordToken token, Surah surah)? onWordLongPress;
 
-  /// Helper to strip leading Bismillah for Ayah 1 of surahs 2-114 (except 9),
-  /// as it is displayed separately in the decorative Bismillah header banner.
-  static String getAyahDisplayText(Ayah ayah) {
-    if (ayah.surahNumber != 1 && ayah.numberInSurah == 1) {
-      final text = ayah.text.trim();
-      const bismillahVariants = [
-        'بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ',
-        'بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ',
-        'بِّسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ',
-        '\ufeffبِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ',
-      ];
-      for (final b in bismillahVariants) {
-        if (text.startsWith(b)) {
-          return text.substring(b.length).trim();
-        }
-      }
-    }
-    return ayah.text;
-  }
-
+  /// البسملة تُفصل عن نص الآية 1 عند قراءة البيانات (انظر
+  /// [splitLeadingBasmala] في quran_text.dart)، فلا حاجة لقصّها هنا.
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final ayahs = data.pages[page] ?? const <Ayah>[];
@@ -3022,8 +3145,10 @@ class _PageContent extends ConsumerWidget {
           for (final group in groups) ...[
             if (group.first.numberInSurah == 1) ...[
               _SurahBanner(surah: data.surah(group.first.surahNumber)),
-              if (group.first.surahNumber != 1 && group.first.surahNumber != 9)
-                const _BismillahBanner(),
+              if (data.surah(group.first.surahNumber).basmala != null)
+                _BismillahBanner(
+                  basmala: data.surah(group.first.surahNumber).basmala!,
+                ),
             ],
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 4),
@@ -3077,6 +3202,13 @@ class _PageContent extends ConsumerWidget {
                       textDirection: TextDirection.rtl,
                     ),
             ),
+            // زخرفة نهاية السورة على طراز المصحف، كما في الصفحة المرجعية
+            // (نهاية سورة الصافات): تظهر بعد آخر آية في السورة فقط.
+            if (isLastAyahOfSurah(
+              data.surah(group.last.surahNumber),
+              group.last,
+            ))
+              SurahEndOrnament(surah: data.surah(group.last.surahNumber)),
           ],
         ],
       ),
@@ -3232,7 +3364,7 @@ class _PageContent extends ConsumerWidget {
     }
 
     return TextSpan(
-      text: '${getAyahDisplayText(ayah)} ',
+      text: '${ayah.text} ',
       style: TextStyle(
         fontFamily: 'Uthmani',
         fontSize: 22,
@@ -3295,7 +3427,6 @@ class _SurahBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final isMeccan = surah.revelationType == 'Meccan';
-    final revelationIcon = isMeccan ? Icons.account_balance : Icons.mosque;
     final revelationLabel = isMeccan ? 'مكية' : 'مدنية';
 
     return Container(
@@ -3333,11 +3464,7 @@ class _SurahBanner extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(
-                revelationIcon,
-                size: 14,
-                color: isDark ? AndalusianPalette.darkTextSecondary : const Color(0xFF8C6D37),
-              ),
+              SurahRevelationIcon(isMeccan: isMeccan, size: 16),
               const SizedBox(width: 4),
               Text(
                 '$revelationLabel · ${toArabicDigits(surah.ayahs.length)} آيات',
@@ -3357,8 +3484,14 @@ class _SurahBanner extends StatelessWidget {
 }
 
 /// Elegant centered Bismillah calligraphy banner.
+///
+/// البسملة هنا ترويسة غير مرقّمة في بداية السورة (عدا الفاتحة
+/// حيث هي الآية 1، والتوبة حيث لا بسملة) — يمرَّر نصّها من
+/// بيانات السورة بعد فصلها عن الآية 1 عند القراءة.
 class _BismillahBanner extends StatelessWidget {
-  const _BismillahBanner();
+  const _BismillahBanner({required this.basmala});
+
+  final String basmala;
 
   @override
   Widget build(BuildContext context) {
@@ -3367,7 +3500,7 @@ class _BismillahBanner extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: Center(
         child: Text(
-          'بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ',
+          basmala,
           textAlign: TextAlign.center,
           style: TextStyle(
             fontFamily: 'Uthmani',

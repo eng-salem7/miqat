@@ -56,13 +56,28 @@ QuranData parseQuranJson(String raw) {
     final surahMap = s as Map<String, dynamic>;
     final surahNumber = surahMap['number'] as int;
     final ayahs = <Ayah>[];
+    String? surahBasmala;
 
     for (final a in surahMap['ayahs'] as List<dynamic>) {
       final ayahMap = a as Map<String, dynamic>;
-      final text = ayahMap['text'] as String;
+      // يُزال حرف BOM ‏(U+FEFF) من أول نص الفاتحة آية 1.
+      var text = (ayahMap['text'] as String).replaceAll('\uFEFF', '');
+      final numberInSurah = ayahMap['numberInSurah'] as int;
+      // البسملة ليست آية — عدا الفاتحة حيث هي الآية رقم 1:
+      // في السور 2–114 تُفصل عن نص الآية 1 وتُحفظ ترويسة غير
+      // مرقّمة في السورة، فلا تُحسب في عدد الآيات ولا في ترقيمها
+      // ولا في كلمات التسميع والبحث والمتشابهات. التوبة بلا
+      // بسملة أصلاً فلا يُفصل منها شيء.
+      if (surahNumber != 1 && numberInSurah == 1) {
+        final split = splitLeadingBasmala(text);
+        if (split.basmala != null) {
+          surahBasmala = split.basmala;
+          text = split.text;
+        }
+      }
       final ayah = Ayah(
         number: ayahMap['number'] as int,
-        numberInSurah: ayahMap['numberInSurah'] as int,
+        numberInSurah: numberInSurah,
         surahNumber: surahNumber,
         text: text,
         normalizedText: normalizeArabic(text),
@@ -81,6 +96,7 @@ QuranData parseQuranJson(String raw) {
       englishNameTranslation: surahMap['englishNameTranslation'] as String? ?? '',
       revelationType: surahMap['revelationType'] as String? ?? '',
       ayahs: ayahs,
+      basmala: surahBasmala,
     ));
   }
 

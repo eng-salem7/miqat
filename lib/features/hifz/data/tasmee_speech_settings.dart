@@ -63,6 +63,30 @@ class TasmeeSpeechSettings {
 
   static const String _prefsKey = 'tasmee_speech_mode';
 
+  /// مهلات بدء التعرف الصوتي (صفحة القرآن وشاشة التسميع).
+  ///
+  /// مكتبة speech_to_text تستدعي قناة المنصة بلا أي مهلة: إن لم
+  /// تردّ خدمة التعرف الصوتي على الجهاز (تطبيق Google معطّل أو
+  /// الخدمة مشغولة) يعلق `initialize()` أو `locales()` أو
+  /// `listen()` إلى الأبد، فيبقى زر التسميع على «إيقاف» بلا أي
+  /// خطأ ولا رسالة. كل خطوة في مسار البدء تُغلَّف بإحدى هذه
+  /// المهلات، فلا يبقى الزر عالقاً أبداً.
+  static const Duration initTimeout = Duration(seconds: 10);
+  static const Duration localesTimeout = Duration(seconds: 5);
+  static const Duration listenStartTimeout = Duration(seconds: 10);
+  static const Duration connectivityTimeout = Duration(seconds: 3);
+
+  /// ينفّذ [future] بمهلة [timeout]؛ عند انتهائها يعيد قيمة
+  /// [onTimeout] بدل التعليق. نمط واحد لكل خطوات بدء التعرف،
+  /// وقابل للاختبار دون جهاز.
+  static Future<T> withTimeout<T>(
+    Future<T> future,
+    Duration timeout,
+    T Function() onTimeout,
+  ) {
+    return future.timeout(timeout, onTimeout: onTimeout);
+  }
+
   /// يقرأ وضع التعرف المحفوظ (تلقائي إن لم يُحفظ شيء).
   static Future<TasmeeSpeechMode> loadMode() async {
     try {
@@ -82,9 +106,16 @@ class TasmeeSpeechSettings {
   }
 
   /// هل يوجد اتصال إنترنت (WiFi أو بيانات) الآن؟
+  ///
+  /// بمهلة [connectivityTimeout]: فحص الاتصال نفسه كان بلا مهلة،
+  /// فيعلّق مسار بدء التسميع إن تأخرت خدمة الاتصال.
   static Future<bool> hasInternet() async {
     try {
-      final results = await Connectivity().checkConnectivity();
+      final results = await withTimeout<List<ConnectivityResult>>(
+        Connectivity().checkConnectivity(),
+        connectivityTimeout,
+        () => const <ConnectivityResult>[ConnectivityResult.none],
+      );
       return results.any((r) => r != ConnectivityResult.none);
     } catch (_) {
       return false;
