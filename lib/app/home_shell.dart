@@ -145,6 +145,15 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                 context.push('/hifz/daily-review');
               },
             ),
+            ListTile(
+              leading: Icon(Icons.self_improvement_rounded, color: goldCol),
+              title: const Text('تعلّم الصلاة', style: TextStyle(fontWeight: FontWeight.bold)),
+              subtitle: const Text('أركان الصلاة وخطواتها بحركة متحركة تفاعلية'),
+              onTap: () {
+                Navigator.pop(context);
+                context.push('/prayer-learning');
+              },
+            ),
             const Divider(),
             ListTile(
               leading: Icon(

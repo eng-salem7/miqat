@@ -5,7 +5,9 @@ import 'package:miqat/features/hifz/domain/memorization_models.dart';
 import 'arabic_normalizer.dart';
 
 /// Dynamic Offline Quran Quiz Generator (Module 3).
-/// Generates 4 distinct types of multiple-choice questions from the local Quran dataset.
+/// Generates 9 distinct types of questions from the local Quran dataset.
+/// (حُذف نوع «ما رقم هذه الآية؟» نهائياً في ديسمبر 2026 بطلب سالم:
+/// لا يولَّد هذا النوع أبداً، ولا يظهر في «اختبر نفسك».)
 class QuizGeneratorService {
   QuizGeneratorService._();
 
@@ -82,9 +84,6 @@ class QuizGeneratorService {
           break;
         case QuizType.orderAyahs:
           q = _generateOrderAyahsQuestion(ayah, surah);
-          break;
-        case QuizType.ayahNumber:
-          q = _generateAyahNumberQuestion(ayah, surah);
           break;
         case QuizType.wordSurah:
           q = _generateWordSurahQuestion(ayah, surah, quranData, wordToSurahs);
@@ -402,49 +401,7 @@ class QuizGeneratorService {
     );
   }
 
-  /// 8. ما رقم هذه الآية في سورتها؟
-  static QuizQuestion? _generateAyahNumberQuestion(
-    Ayah ayah,
-    Surah surah,
-  ) {
-    if (surah.ayahs.length < 4) return null;
-
-    final correct = ayah.numberInSurah;
-    final distractors = <int>{};
-    // مشتتات قريبة أولاً (±1، ±2، ±3)، ثم عشوائية داخل السورة.
-    for (final d in [1, -1, 2, -2, 3, -3]) {
-      if (distractors.length >= 3) break;
-      final n = correct + d;
-      if (n >= 1 && n <= surah.ayahs.length && n != correct) {
-        distractors.add(n);
-      }
-    }
-    int tries = 0;
-    while (distractors.length < 3 && tries < 20) {
-      tries++;
-      final n = 1 + _random.nextInt(surah.ayahs.length);
-      if (n != correct) distractors.add(n);
-    }
-
-    if (distractors.length < 3) return null;
-
-    final options = [
-      QuizOption(text: toArabicDigits(correct), isCorrect: true),
-      ...distractors.map((d) => QuizOption(text: toArabicDigits(d), isCorrect: false)),
-    ]..shuffle(_random);
-
-    return QuizQuestion(
-      type: QuizType.ayahNumber,
-      prompt: 'ما رقم هذه الآية في سورة ${surah.name}؟\n«${ayah.text}»',
-      surahName: surah.name,
-      ayahNumber: correct,
-      page: ayah.page,
-      options: options,
-      explanation: 'هذه الآية هي الآية رقم (${toArabicDigits(correct)}) من ${surah.name}.',
-    );
-  }
-
-  /// 9. في أي سورة وردت هذه الكلمة؟
+  /// 8. في أي سورة وردت هذه الكلمة؟
   ///
   /// تُختار كلمة مميزة من الآية لا ترد إلا في سورة أو سور قليلة
   /// (من فهرس [wordToSurahs])، وتُستبعد السور الحاوية لها من
@@ -503,7 +460,7 @@ class QuizGeneratorService {
     );
   }
 
-  /// 10. ما السورة التي تبدأ بقوله تعالى …؟
+  /// 9. ما السورة التي تبدأ بقوله تعالى …؟
   static QuizQuestion? _generateSurahOpeningQuestion(
     Surah surah,
     QuranData quranData,

@@ -2,14 +2,14 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
-import 'package:speech_to_text/speech_to_text.dart' as stt;
 
 import 'package:miqat/app/theme/app_theme.dart';
 import 'package:miqat/features/quran/domain/quran_models.dart';
 import 'package:miqat/features/quran/domain/quran_text.dart';
 import 'package:miqat/features/hifz/data/mistakes_store.dart';
 import 'package:miqat/features/hifz/data/recitation_engine.dart';
-import 'package:miqat/features/hifz/data/tasmee_speech_settings.dart';
+import 'package:miqat/features/hifz/data/tasmee_listener.dart';
+import 'package:miqat/features/hifz/data/tasmee_speech.dart';
 import 'package:miqat/features/hifz/domain/memorization_models.dart';
 
 /// Module 3: شاشة الاختبار التفاعلي (Interactive Quran Quiz Screen).
@@ -41,8 +41,10 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
   List<Ayah> _orderItems = [];
   bool _orderChecked = false;
 
-  // --- تسميع المقطع ---
-  late final stt.SpeechToText _speech;
+  // --- تسميع المقطع (عبر TasmeeListener المشترك) ---
+  late final TasmeeListener _reciteListener;
+  StreamSubscription<TasmeeListenerState>? _reciteStateSubscription;
+  StreamSubscription<TasmeeListenResult>? _reciteResultSubscription;
   List<RecitationToken> _reciteTokens = [];
   bool _reciteStarting = false;
   bool _reciteListening = false;
@@ -61,13 +63,41 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
   @override
   void initState() {
     super.initState();
-    _speech = stt.SpeechToText();
+    _reciteListener = TasmeeListener(recognizer: SpeechToTextRecognizer());
+    _reciteStateSubscription = _reciteListener.states.listen((state) {
+      if (!mounted) return;
+      if (state == TasmeeListenerState.error) {
+        setState(() {
+          _reciteListening = false;
+          _reciteStarting = false;
+          _reciteError = _reciteListener.lastErrorMessage ??
+              'تعذّر التعرف الصوتي — أعد المحاولة، أو قيّم نفسك بنفسك.';
+        });
+      }
+    });
+    _reciteResultSubscription = _reciteListener.results.listen((result) {
+      if (!mounted) return;
+      if (!_reciteStarting && !_reciteListening) return;
+      if (result.isFinal) {
+        _reciteFinals = '$_reciteFinals ${result.text}'.trim();
+        setState(() {
+          _reciteHeard = '';
+        });
+      } else {
+        setState(() {
+          _reciteHeard = result.text;
+        });
+      }
+    });
     _resetQuestionState();
   }
 
   @override
   void dispose() {
-    unawaited(_speech.cancel());
+    unawaited(_reciteListener.stop());
+    _reciteStateSubscription?.cancel();
+    _reciteResultSubscription?.cancel();
+    _reciteListener.dispose();
     super.dispose();
   }
 
@@ -122,7 +152,7 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
 
   void _nextQuestion() {
     if (_reciteListening) {
-      unawaited(_speech.stop());
+      unawaited(_reciteListener.stop());
     }
     if (_currentIndex < widget.questions.length - 1) {
       setState(() {
@@ -168,23 +198,12 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
     if (micStatus.isDenied ||
         micStatus.isPermanentlyDenied ||
         micStatus.isRestricted) {
-      if (!mounted) return;
-      setState(() {
-        _reciteError =
-            'إذن الميكروفون مرفوض — امنحه من إعدادات التطبيق ليعمل التسميع الصوتي، أو قيّم نفسك بنفسك.';
-      });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: const Text('إذن الميكروفون مرفوض — امنحه من إعدادات التطبيق.'),
-          backgroundColor: const Color(0xFFD32F2F),
-          behavior: SnackBarBehavior.floating,
-          action: SnackBarAction(
-            label: 'الإعدادات',
-            textColor: Colors.white,
-            onPressed: openAppSettings,
-          ),
-        ),
-      );
+      if (mounted) {
+        setState(() {
+          _reciteError =
+              'إذن الميكروفون مرفوض — امنحه من إعدادات التطبيق للتسميع الصوتي، أو قيّم نفسك بنفسك.';
+        });
+      }
       return;
     }
     if (!isRetry) _reciteOnlineFallbackTried = false;
@@ -198,25 +217,12 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
     });
 
     try {
-      final mode = await TasmeeSpeechSettings.loadMode();
-      final online = await TasmeeSpeechSettings.hasInternet();
+      final mode = await TasmeeSpeech.loadMode();
+      final online = await TasmeeSpeech.hasInternet();
 
-      final initialized = await TasmeeSpeechSettings.withTimeout<bool>(
-        _speech.initialize(
-          onError: (e) {
-            if (mounted) {
-              setState(() {
-                _reciteError = TasmeeSpeechSettings.describeError(e);
-              });
-            }
-          },
-          debugLogging: false,
-        ),
-        TasmeeSpeechSettings.initTimeout,
-        () => false,
-      );
+      final initFailure = await _reciteListener.ensureInitialized();
       if (!mounted) return;
-      if (!initialized) {
+      if (initFailure != null) {
         setState(() {
           _reciteStarting = false;
           _reciteError =
@@ -225,116 +231,84 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
         return;
       }
 
-      final locales = await TasmeeSpeechSettings.withTimeout<List<stt.LocaleName>>(
-        _speech.locales(),
-        TasmeeSpeechSettings.localesTimeout,
-        () => const [],
-      );
+      final locales = await _reciteListener.availableLocales();
       final hasArabic = locales.any((l) => l.localeId.startsWith('ar'));
-      final localeId = TasmeeSpeechSettings.pickArabicLocale(locales);
-      if (!mounted) return;
-      if (localeId == null) {
-        setState(() {
-          _reciteStarting = false;
-          _reciteError =
-              'لا توجد لغة عربية في التعرف الصوتي على هذا الجهاز — قيّم نفسك بنفسك أو نزّل الحزمة العربية.';
-        });
-        return;
-      }
-
-      // تلقائي: دون نت إن أمكن، وإلا أونلاين عند وجود إنترنت.
-      // (كان offlinePackAvailable: true مثبّتاً دائماً، فيُجرَّب
-      // دون نت حتى بلا حزمة، وبلا أي رجوع أونلاين.)
-      var onDevice = TasmeeSpeechSettings.resolveOnDevice(
-        mode: mode,
-        offlinePackAvailable: hasArabic,
-        onlineAvailable: online,
+      var localeId = TasmeeSpeech.pickArabicLocale(
+        locales.map((l) => l.localeId),
       );
-      if (_reciteOnlineFallbackTried) onDevice = false;
-
-      // إصلاح جذري (ديسمبر 2026): `SpeechToText.listen()` في
-      // speech_to_text 7.x يعيد Future يُكمل بـ null دائماً،
-      // فكان `listenResult == true` خطأً أبداً. الإشارة الصحيحة
-      // الوحيدة هي وصول حالة `listening`.
-      SpeechStartFailure? listenFailure;
-      var started = false;
-      var listenTimedOut = false;
-      try {
-        await TasmeeSpeechSettings.withTimeout<dynamic>(
-          _speech.listen(
-            onResult: (result) {
-              if (!mounted) return;
-              if (result.finalResult) {
-                _reciteFinals = '${_reciteFinals} ${result.recognizedWords}'.trim();
-                setState(() {
-                  _reciteHeard = '';
-                });
-              } else {
-                setState(() {
-                  _reciteHeard = result.recognizedWords;
-                });
-              }
-            },
-            listenOptions: stt.SpeechListenOptions(
-              listenFor: const Duration(minutes: 3),
-              pauseFor: const Duration(seconds: 6),
-              localeId: localeId,
-              listenMode: stt.ListenMode.confirmation,
-              cancelOnError: true,
-              partialResults: true,
-              autoPunctuation: false,
-              onDevice: onDevice,
-            ),
-          ),
-          TasmeeSpeechSettings.listenStartTimeout,
-          () {
-            listenTimedOut = true;
-            return false;
-          },
-        );
-        if (listenTimedOut) {
-          listenFailure = SpeechStartFailure.listenTimeout;
-        } else {
-          // listen() عاد دون رمي: لا يعني أن الاستماع بدأ —
-          // المنصة قد ترفض بصمت. انتظر حالة `listening` الفعلية.
-          started = await TasmeeSpeechSettings.waitForListening(
-            isListening: () => _speech.isListening,
-            timeout: const Duration(seconds: 5),
-          );
-          if (!started) {
-            listenFailure = SpeechStartFailure.listenRejected;
-          }
-        }
-      } catch (e) {
-        listenFailure = TasmeeSpeechSettings.classifyListenFailure(
-          timedOut: false,
-          threw: true,
-          errorCode: TasmeeSpeechSettings.errorCode(e),
-        );
-      }
       if (!mounted) return;
-      if (!started) {
-        unawaited(_speech.cancel());
-        // الوضع التلقائي: فشل بدء الاستماع دون نت → جرّب
-        // الأونلاين مرة واحدة قبل التقييم الذاتي.
-        if (mode == TasmeeSpeechMode.auto &&
-            onDevice &&
-            !_reciteOnlineFallbackTried) {
-          _reciteOnlineFallbackTried = true;
+      // لا عربية في القائمة: جرّب الأونلاين بـ ar-SA إن وُجد
+      // إنترنت؛ وإلا خطأ مع التقييم الذاتي.
+      var forceOnline = false;
+      if (localeId == null) {
+        if (online && mode != TasmeeSpeechMode.offlineOnly) {
+          localeId = 'ar-SA';
+          forceOnline = true;
+        } else {
           setState(() {
             _reciteStarting = false;
-            _reciteError = 'تعذّر بدء التعرف دون إنترنت — سأحاول أونلاين.';
+            _reciteError =
+                'لا توجد لغة عربية في التعرف الصوتي على هذا الجهاز — قيّم نفسك بنفسك أو نزّل الحزمة العربية.';
           });
-          await Future.delayed(const Duration(milliseconds: 800));
-          if (mounted && !_answered && !_reciteListening) {
-            _startRecitation(isRetry: true);
-          }
           return;
         }
+      }
+
+      // مزدوج: الوضع المفضل أولاً، ثم الوضع الآخر عند فشلٍ
+      // يستحق الرجوع — دون نت ↔ أونلاين.
+      var onDevice = forceOnline
+          ? false
+          : TasmeeSpeech.resolveOnDevice(
+              mode: mode,
+              offlinePackAvailable: hasArabic,
+              onlineAvailable: online,
+            );
+
+      var failure = await _reciteListener.startListening(
+        localeId: localeId,
+        onDevice: onDevice,
+        listenMode: TasmeeListenMode.confirmation,
+        pauseFor: const Duration(seconds: 6),
+        listenFor: const Duration(minutes: 3),
+      );
+      if (failure != null &&
+          !_reciteOnlineFallbackTried &&
+          TasmeeSpeech.shouldFallback(
+            mode: mode,
+            triedOnDevice: onDevice,
+            failure: failure,
+            onlineAvailable: online,
+          )) {
+        _reciteOnlineFallbackTried = true;
+        setState(() {
+          _reciteError =
+              TasmeeSpeech.fallbackMessage(toOnline: onDevice);
+        });
+        final secondFailure = await _reciteListener.startListening(
+          localeId: localeId,
+          onDevice: !onDevice,
+          listenMode: TasmeeListenMode.confirmation,
+          pauseFor: const Duration(seconds: 6),
+          listenFor: const Duration(minutes: 3),
+        );
+        if (secondFailure != null) {
+          // فشل الوضعان معاً.
+          failure = TasmeeStartFailure.dualModeFailed;
+        } else {
+          failure = null;
+        }
+      }
+      if (!mounted) return;
+      if (failure != null) {
+        final reported = TasmeeSpeech.maybeDualFailure(
+          mode: mode,
+          triedOnDevice: onDevice,
+          failure: failure,
+          onlineAvailable: online,
+        );
         setState(() {
           _reciteStarting = false;
-          _reciteError =
-              '${TasmeeSpeechSettings.describeStartFailure(listenFailure ?? SpeechStartFailure.listenRejected)} أو قيّم نفسك بنفسك.';
+          _reciteError = '${reported.message} أو قيّم نفسك بنفسك.';
         });
         return;
       }
@@ -346,7 +320,7 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
       if (mounted) {
         setState(() {
           _reciteStarting = false;
-          _reciteError = TasmeeSpeechSettings.describeError(e);
+          _reciteError = TasmeeSpeech.describeError(e);
         });
       }
     }
@@ -354,7 +328,7 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
 
   Future<void> _stopRecitation() async {
     if (!_reciteListening) return;
-    await _speech.stop();
+    await _reciteListener.stop();
     if (!mounted) return;
     // البسملة تُقال عند بداية السورة لكنها ليست من الآية 1،
     // فتُحذف من الكلام المنطوق قبل المطابقة حتى لا تُحسب أخطاء.

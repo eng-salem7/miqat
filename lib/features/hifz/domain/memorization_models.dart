@@ -144,6 +144,12 @@ class HifzMistake {
   /// يُسجَّل صوت في تلك الجلسة. قد تشترك عدة أخطاء في الملف نفسه.
   final String audioPath;
 
+  /// مسافة ليفنشتاين بين الكلمة المنطوقة والكلمة المتوقعة بعد
+  /// التطبيع — للكلمات المبدّلة فقط، وnull لغيرها. مسافة 1–2
+  /// تعني استبدالاً قريب النطق (غالباً خطأ سماع من محرك
+  /// التعرف)، ومسافة أكبر تعني كلمة مختلفة تماماً.
+  final int? editDistance;
+
   /// عدد الإجابات الصحيحة المتتالية على هذا الخطأ في المراجعة.
   /// عند 3 يُتقن الخطأ ويزول من السجل (بأسلوب مسبار).
   final int consecutiveCorrect;
@@ -167,6 +173,7 @@ class HifzMistake {
     this.spokenText = '',
     this.tajweedNote = '',
     this.audioPath = '',
+    this.editDistance,
     this.consecutiveCorrect = 0,
     this.nextReviewAt,
     this.lastReviewedAt,
@@ -186,6 +193,7 @@ class HifzMistake {
     String? spokenText,
     String? tajweedNote,
     String? audioPath,
+    int? editDistance,
     int? consecutiveCorrect,
     DateTime? nextReviewAt,
     DateTime? lastReviewedAt,
@@ -203,6 +211,7 @@ class HifzMistake {
       spokenText: spokenText ?? this.spokenText,
       tajweedNote: tajweedNote ?? this.tajweedNote,
       audioPath: audioPath ?? this.audioPath,
+      editDistance: editDistance ?? this.editDistance,
       consecutiveCorrect: consecutiveCorrect ?? this.consecutiveCorrect,
       nextReviewAt: nextReviewAt ?? this.nextReviewAt,
       lastReviewedAt: lastReviewedAt ?? this.lastReviewedAt,
@@ -222,6 +231,7 @@ class HifzMistake {
         'spokenText': spokenText,
         'tajweedNote': tajweedNote,
         'audioPath': audioPath,
+        'editDistance': editDistance,
         'consecutiveCorrect': consecutiveCorrect,
         'nextReviewAt': nextReviewAt?.toIso8601String(),
         'lastReviewedAt': lastReviewedAt?.toIso8601String(),
@@ -243,6 +253,7 @@ class HifzMistake {
       spokenText: json['spokenText'] as String? ?? '',
       tajweedNote: json['tajweedNote'] as String? ?? '',
       audioPath: json['audioPath'] as String? ?? '',
+      editDistance: json['editDistance'] as int?,
       consecutiveCorrect: json['consecutiveCorrect'] as int? ?? 0,
       nextReviewAt: tryDate(json['nextReviewAt'] as String?),
       lastReviewedAt: tryDate(json['lastReviewedAt'] as String?),
@@ -255,7 +266,8 @@ class HifzMistake {
 /// الأنواع الأربعة الأولى اختيار من متعدد كلاسيكي؛ الأنواع الستة
 /// الجديدة وُسّعت في ديسمبر 2026 بطلب سالم: «اقرأ من … إلى …»
 /// تسميع صوتي، و«رتّب الآيات» ترتيب تفاعلي، وبقيتها اختيار من متعدد.
-/// (حُذف نوع «كم عدد آيات السورة؟» في ديسمبر 2026 بطلب سالم.)
+/// (حُذف نوع «كم عدد آيات السورة؟» في ديسمبر 2026 بطلب سالم،
+/// وحُذف نوع «ما رقم هذه الآية؟» في ديسمبر 2026 بطلبه أيضاً.)
 enum QuizType {
   nextAyah, // أكمل الآية (Next Ayah)
   prevAyah, // الآية السابقة (Previous Ayah)
@@ -264,7 +276,6 @@ enum QuizType {
   recitePassage, // اقرأ من قوله تعالى … إلى قوله تعالى … (voice recitation)
   completeAyah, // أكمل الآية (complete the ayah text)
   orderAyahs, // رتّب الآيات (order shuffled ayahs)
-  ayahNumber, // ما رقم هذه الآية في سورتها؟ (ayah number)
   wordSurah, // في أي سورة وردت هذه الكلمة؟ (which surah has this word)
   surahOpening; // ما السورة التي تبدأ بقوله تعالى …؟ (surah by its opening)
 
@@ -284,8 +295,6 @@ enum QuizType {
         return 'أكمل الآية';
       case QuizType.orderAyahs:
         return 'رتّب الآيات';
-      case QuizType.ayahNumber:
-        return 'ما رقم هذه الآية؟';
       case QuizType.wordSurah:
         return 'في أي سورة وردت هذه الكلمة؟';
       case QuizType.surahOpening:
@@ -309,8 +318,6 @@ enum QuizType {
         return Icons.more_horiz_rounded;
       case QuizType.orderAyahs:
         return Icons.reorder_rounded;
-      case QuizType.ayahNumber:
-        return Icons.format_list_numbered_rounded;
       case QuizType.wordSurah:
         return Icons.search_rounded;
       case QuizType.surahOpening:

@@ -81,6 +81,11 @@ class ArabicNormalizer {
         .replaceAll('آ', 'ا')
         .replaceAll('ٱ', 'ا');
 
+    // 2ب. توحيد صور الهمزة الأخرى: واو الهمزة (ؤ) إلى واو،
+    // وياء الهمزة (ئ) إلى ياء — كما يخرجها التعرف الصوتي
+    // أحياناً بصور مختلفة عن الرسم العثماني.
+    text = text.replaceAll('ؤ', 'و').replaceAll('ئ', 'ي');
+
     // 3. Normalize Taa Marbuta
     text = text.replaceAll('ة', 'ه');
 
@@ -95,6 +100,13 @@ class ArabicNormalizer {
     // وٰ -> ا rule above did not fire.
     return standardizeUthmaniWords(text);
   }
+
+  /// الاسم الذي وصفه تصميم التسميع الأوفلاين (بأسلوب مسبار القرآن):
+  /// `normalizeArabicText` — تطبيع نص عربي للمقارنة مع الكلمة
+  /// المستهدفة: يحذف التشكيل ويوحّد الحروف (أ/إ/آ/ٱ -> ا،
+  /// ى -> ي، ة -> ه، ؤ -> و، ئ -> ي) ثم يقارن النتيجة.
+  /// نقطة الدخول المسماة للتصميم؛ تنفذ عبر [normalize].
+  static String normalizeArabicText(String input) => normalize(input);
 
   /// Strips only Tashkeel while preserving original Arabic letter shapes.
   static String stripTashkeel(String input) {

@@ -146,8 +146,8 @@ void main() {
       expect(uncertain.substitutedCount, 1);
       expect(uncertain.uncertainCount, 1);
       expect(uncertain.results[1].uncertain, isTrue);
-      // النتيجة النهائية بالثقة نفسها تُعتمد (مع بقاء الشك موثقاً في
-      // الواجهة)، والثقة العالية أو الغائبة لا تُعلَّم غير مؤكدة.
+      // النتيجة النهائية بالثقة نفسها تُعتمد، والثقة العالية أو
+      // الغائبة لا تُعلَّم غير مؤكدة.
       final finalLow = RecitationEngine.align(
         tokens: tokens,
         startIndex: 0,
@@ -183,8 +183,6 @@ void main() {
         page: 2,
       );
       final tokens = RecitationEngine.buildTokens([ayah]);
-      // align يتوقع كلمات مطبّعة، كما يمرّرها التسميع الحقيقي عبر
-      // normalizeSpoken (ة -> ه، وتطبيع الواو الخنجرية).
       final spoken = RecitationEngine.normalizeSpoken(
           'الذين يؤمنون بالغيب ويقيمون الصلاة');
       final result = RecitationEngine.align(
@@ -198,23 +196,84 @@ void main() {
     });
 
     test('tajweed notes cover idgham, ikhfa and iqlab', () {
-      // الدنيا: نْ + ي داخل الكلمة = إدغام بغنة.
       expect(RecitationEngine.tajweedNoteForWord('ٱلدُّنْيَا'),
           contains('إدغام'));
-      // أنتم: نْ + ت = إخفاء حقيقي (السكون U+0652 صريحاً).
       expect(RecitationEngine.tajweedNoteForWord('أَن\u0652تُمْ'),
           contains('إخفاء'));
-      // أنبئهم: الميم الصغيرة ۢ = إقلاب.
       expect(RecitationEngine.tajweedNoteForWord('أَنۢبِئْهُم'),
           contains('إقلاب'));
-      // من قبل: نون ساكنة آخر الكلمة + قاف أول التالية = إخفاء.
       expect(
           RecitationEngine.tajweedNoteForWord('مِنْ', nextWord: 'قَبْلُ'),
           contains('إخفاء'));
-      // من يقول: نون ساكنة + ياء = إدغام.
       expect(
           RecitationEngine.tajweedNoteForWord('مَنْ', nextWord: 'يَقُولُ'),
           contains('إدغام'));
+    });
+  });
+
+  group('RecitationEngine.followPartial (live follow)', () {
+    final tokens = RecitationEngine.buildTokens([
+      const Ayah(
+        number: 1,
+        numberInSurah: 1,
+        surahNumber: 1,
+        text: 'بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ',
+        normalizedText: 'بسم الله الرحمن الرحيم',
+        juz: 1,
+        page: 1,
+      ),
+    ]);
+
+    test('counts matched words from the start index', () {
+      final follow = RecitationEngine.followPartial(
+        tokens: tokens,
+        startIndex: 0,
+        spokenWords: ['بسم', 'الله'],
+      );
+      expect(follow.matchedCount, 2);
+      expect(follow.complete, isTrue);
+    });
+
+    test('a trailing partial prefix counts as matched but incomplete', () {
+      // «ال» حرفان فقط: لا يطابقها wordsMatch (الاحتواء يشترط 3 أحرف)،
+      // فيدخل فرع البادئة في followPartial فيُحسب مسموعاً جزئياً.
+      final follow = RecitationEngine.followPartial(
+        tokens: tokens,
+        startIndex: 0,
+        spokenWords: ['بسم', 'ال'],
+      );
+      expect(follow.matchedCount, 2);
+      expect(follow.complete, isFalse);
+    });
+
+    test('stops counting at the first mismatch', () {
+      final follow = RecitationEngine.followPartial(
+        tokens: tokens,
+        startIndex: 0,
+        spokenWords: ['بسم', 'العالمين'],
+      );
+      expect(follow.matchedCount, 1);
+      expect(follow.complete, isTrue);
+    });
+
+    test('resumes from a committed index without double counting', () {
+      final follow = RecitationEngine.followPartial(
+        tokens: tokens,
+        startIndex: 2,
+        spokenWords: ['الرحمن', 'الرحيم'],
+      );
+      expect(follow.matchedCount, 2);
+      expect(follow.complete, isTrue);
+    });
+
+    test('empty partial matches nothing', () {
+      final follow = RecitationEngine.followPartial(
+        tokens: tokens,
+        startIndex: 0,
+        spokenWords: const [],
+      );
+      expect(follow.matchedCount, 0);
+      expect(follow.complete, isTrue);
     });
   });
 }

@@ -2,14 +2,14 @@ import 'package:adhan/adhan.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:speech_to_text/speech_to_text.dart' as stt;
 
 import '../../../../app/router.dart';
 import '../../../../app/theme/app_theme.dart';
 import '../../../../app/widgets/miqat_widgets.dart';
 import '../../../../core/services/audio_download_service.dart';
-import '../../../hifz/data/arabic_speech_pack_service.dart';
-import '../../../hifz/data/tasmee_speech_settings.dart';
+import '../../../hifz/data/arabic_speech_pack.dart';
+import '../../../hifz/data/tasmee_listener.dart';
+import '../../../hifz/data/tasmee_speech.dart';
 import '../../../prayer_times/domain/prayer_city.dart';
 import '../../../prayer_times/domain/prayer_settings.dart';
 import '../../../prayer_times/presentation/providers/prayer_providers.dart';
@@ -26,7 +26,7 @@ import '../../data/onboarding_service.dart';
 ///
 /// التنزيل غير إجباري أبداً: خطوة الحزم تعرض حالة الحزمة العربية
 /// وتفتح صفحة تنزيلها الرسمية في إعدادات النظام (الآلية الموجودة
-/// أصلاً في [ArabicSpeechPackService])، وتنزيل السور القصيرة
+/// أصلاً في [ArabicSpeechPack])، وتنزيل السور القصيرة
 /// يستخدم [QuranAudioService.downloadSurah] نفسه الذي يستخدمه
 /// مدير الصوت — فمن يتخطى يستطيع تنزيل كل شيء لاحقاً من التطبيق.
 class OnboardingScreen extends ConsumerStatefulWidget {
@@ -53,7 +53,8 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
 
   ArabicPackStatus _packStatus = ArabicPackStatus.unknown;
   bool _packChecking = false;
-  final stt.SpeechToText _speech = stt.SpeechToText();
+  final SpeechToTextRecognizer _speechRecognizer =
+      SpeechToTextRecognizer();
 
   final Set<int> _downloadedSurahs = {};
   bool _downloadingAudio = false;
@@ -127,9 +128,9 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
       // التهيئة وجلب اللغات بمهلتين: بلا مهلة تعلّق حالة الحزمة
       // على «جارٍ الفحص» إلى الأبد إن لم تردّ خدمة التعرف.
       var initTimedOut = false;
-      final available = await TasmeeSpeechSettings.withTimeout<bool>(
-        _speech.initialize(),
-        TasmeeSpeechSettings.initTimeout,
+      final available = await TasmeeSpeech.withTimeout<bool>(
+        _speechRecognizer.initialize(onStatus: (_) {}, onError: (_) {}),
+        TasmeeSpeech.initTimeout,
         () {
           initTimedOut = true;
           return false;
@@ -145,13 +146,12 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
         return;
       }
       var localesTimedOut = false;
-      final locales =
-          await TasmeeSpeechSettings.withTimeout<List<stt.LocaleName>>(
-        _speech.locales(),
-        TasmeeSpeechSettings.localesTimeout,
+      final locales = await TasmeeSpeech.withTimeout<List<TasmeeLocale>>(
+        _speechRecognizer.locales(),
+        TasmeeSpeech.localesTimeout,
         () {
           localesTimedOut = true;
-          return const <stt.LocaleName>[];
+          return const <TasmeeLocale>[];
         },
       );
       if (!mounted) return;
@@ -162,7 +162,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
       final hasArabic =
           locales.any((locale) => locale.localeId.startsWith('ar'));
       if (!mounted) return;
-      setState(() => _packStatus = ArabicSpeechPackService.instance
+      setState(() => _packStatus = ArabicSpeechPack.instance
           .statusFrom(speechAvailable: true, hasArabic: hasArabic));
     } catch (_) {
       if (mounted) {
@@ -175,14 +175,14 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
 
   Future<void> _openPackDownload() async {
     final opened =
-        await ArabicSpeechPackService.instance.openDownloadSettings();
+        await ArabicSpeechPack.instance.openDownloadSettings();
     if (!mounted) return;
     if (!opened) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
             'تعذّر فتح صفحة التنزيل تلقائياً — افتحها يدوياً: '
-            '${ArabicSpeechPackService.manualSettingsPath}',
+            '${ArabicSpeechPack.manualSettingsPath}',
           ),
         ),
       );
@@ -899,7 +899,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
           ),
           if (_packStatus == ArabicPackStatus.notInstalled) ...[
             const SizedBox(height: 10),
-            ...ArabicSpeechPackService.downloadSteps.map(
+            ...ArabicSpeechPack.downloadSteps.map(
               (step) => Padding(
                 padding: const EdgeInsets.only(bottom: 4),
                 child: Text(

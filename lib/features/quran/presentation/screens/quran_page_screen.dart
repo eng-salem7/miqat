@@ -7,7 +7,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:permission_handler/permission_handler.dart';
-import 'package:speech_to_text/speech_to_text.dart' as stt;
 
 import '../../../../app/theme/app_theme.dart';
 import '../../../../core/services/app_audio_service.dart';
@@ -25,8 +24,9 @@ import '../widgets/surah_revelation_icon.dart';
 import 'quran_audio_manager_screen.dart';
 import '../../../../services/misbar_recitation_service.dart';
 import '../../../hifz/data/arabic_normalizer.dart';
-import '../../../hifz/data/arabic_speech_pack_service.dart';
-import '../../../hifz/data/tasmee_speech_settings.dart';
+import '../../../hifz/data/recitation_engine.dart';
+import '../../../hifz/data/tasmee_listener.dart';
+import '../../../hifz/data/tasmee_speech.dart';
 import '../../../hifz/data/mistakes_store.dart';
 import '../../../hifz/domain/memorization_models.dart';
 
@@ -114,188 +114,69 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
   int? _selectedMisbarOptionIndex;
   Timer? _misbarAutoAdvanceTimer;
 
-  // Speech Recognition for Live Recitation Following
-  late final stt.SpeechToText _speech;
+  // Speech Recognition for Live Recitation Following — عبر
+  // TasmeeListener المشترك: آلة حالات واحدة لكل مسارات التسميع.
+  late final TasmeeListener _listener;
   bool _isSpeechListening = false;
-  bool _isSpeechAvailable = false;
-  bool _speechInitializing = false;
-  bool _isStartingListening = false;
-  // وضع التعرف المحفوظ (تلقائي افتراضياً) — كان مسار هذه الصفحة
-  // يتجاهله تماماً ويختار دون نت دائماً عند وجود عربية في locales().
+  // وضع التعرف المحفوظ (من شاشة التسميع) — يُحمل في initState.
   TasmeeSpeechMode _speechMode = TasmeeSpeechMode.auto;
-  // رسالة الخطأ الأخيرة لتهيئة/بدء التعرف، تُعرض للمستخدم.
-  String? _speechErrorMessage;
-  Timer? _speechRestartTimer;
   bool _continuousVoiceActive = false; // Remains true until user manually taps "إيقاف"
-  // عدّاد أخطاء التعرف المتتالية: عند 3 أخطاء يُوقف الصوت ويُحوَّل
-  // إلى مسبار — كان _onSpeechError يعيد التشغيل بلا حد عند كل خطأ.
-  int _speechErrorCount = 0;
-  // هل يعمل الاستماع الحالي دون نت؟ والرجوع الأونلاين (مرة واحدة)
-  // بعد فشل دون نت في الوضع التلقائي.
-  bool _listeningOnDevice = true;
-  bool _onlineFallbackTried = false;
+  /// الوضع المستخدم في الاستماع الحالي (true دون نت، false
+  /// أونلاين) — يُعرض للمستخدم أثناء التسميع.
+  bool? _listeningOnDevice;
   String _lastSpokenWords = '';
   String? _activeMistakeAlert;
   Timer? _mistakeAlertTimer;
   String _lastTriggeredMistakeSpoken = '';
+  StreamSubscription<TasmeeListenerState>? _listenerStateSubscription;
+  StreamSubscription<TasmeeListenResult>? _listenerResultSubscription;
+  // يكتم إشعار خطأ المستمع لفترة قصيرة أثناء بدء صريح، لأن
+  // _startListeningSession يبلّغ عن فشل البدء بنفسه — وإلا ظهر
+  // الخطأ مرتين.
+  DateTime? _suppressListenerErrorUntil;
 
-  /// يهيّئ التعرف الصوتي قبل أي استماع، مع إعادة محاولة واحدة
-  /// ومهلة 10 ثوانٍ لكل محاولة.
-  ///
-  /// بلا مهلة كان `initialize()` يعلق إلى الأبد إن لم تردّ خدمة
-  /// التعرف على الجهاز، فيبقى زر التسميع على «إيقاف» بلا أي خطأ.
-  /// عند انتهاء المهلة تُعامل المحاولة كفاشلة ولا تُعاد فوراً
-  /// (خدمة معلّقة لن تتعافى خلال 500ms)؛ أما الفشل السريع فيُعاد
-  /// مرة واحدة. يعيد true عند النجاح، وfalse مع رسالة عربية
-  /// واضحة في [_speechErrorMessage] عند الفشل.
-  Future<bool> _initSpeechRecognizer() async {
-    if (_isSpeechAvailable) return true;
-    if (_speechInitializing) {
-      var waited = 0;
-      while (_speechInitializing && waited < 30) {
-        await Future.delayed(const Duration(milliseconds: 100));
-        waited++;
-      }
-      return _isSpeechAvailable;
-    }
-    _speechInitializing = true;
-    try {
-      var timedOut = false;
-      for (var attempt = 0; attempt < 2; attempt++) {
-        try {
-          final available = await TasmeeSpeechSettings.withTimeout(
-            _speech.initialize(
-              onStatus: _onSpeechStatus,
-              onError: _onSpeechError,
-              debugLogging: false,
-            ),
-            TasmeeSpeechSettings.initTimeout,
-            () => false,
-          );
-          if (available) {
-            if (mounted) {
-              setState(() {
-                _isSpeechAvailable = true;
-                _speechErrorMessage = null;
-              });
-            }
-            return true;
+  /// يربط واجهة الصفحة بالمستمع المشترك: حالة الاستماع،
+  /// النتائج الصوتية، وحالة الخطأ أثناء الجلسة.
+  void _subscribeToListener() {
+    _listenerStateSubscription = _listener.states.listen((state) {
+      if (!mounted) return;
+      // تجاهل أحداث حالة قديمة وصلت متأخرة: إن لم تكن حالة
+      // المستمع الحالية هي حالة الحدث نفسه فالحدث عالق من
+      // محاولة سابقة، وتطبيقه أثناء إعادة محاولة جديدة كان
+      // يحوّل الجلسة إلى مسبار خطأً ويقتل المحاولة الجديدة.
+      if (state != _listener.state) return;
+      setState(() {
+        _isSpeechListening = state == TasmeeListenerState.listening;
+      });
+      if (state == TasmeeListenerState.error &&
+          _continuousVoiceActive &&
+          _isRecitationMode) {
+        final until = _suppressListenerErrorUntil;
+        if (until != null && DateTime.now().isBefore(until)) return;
+        // يُعاد التحقق بعد 150ms أن الخطأ ما زال قائماً قبل
+        // التحويل إلى مسبار: أحداث الحالة تصل متأخرة، وخطأ
+        // محاولة سابقة قد يصل أثناء إعادة محاولة جديدة
+        // فيقتلها إن طُبّق فوراً. بعد المهلة، إن بدأت محاولة
+        // جديدة أو أُوقف الاستماع يُتجاهل الخطأ القديم.
+        final failure =
+            _listener.lastFailure ?? TasmeeStartFailure.listenRejected;
+        Timer(const Duration(milliseconds: 150), () {
+          if (!mounted || !_continuousVoiceActive || !_isRecitationMode) {
+            return;
           }
-        } on TimeoutException {
-          timedOut = true;
-          debugPrint('Speech init timed out (attempt $attempt)');
-          break;
-        } catch (e) {
-          debugPrint('Speech init error (attempt $attempt): $e');
-        }
-        if (attempt == 0 && !timedOut) {
-          await Future.delayed(const Duration(milliseconds: 500));
-        }
-      }
-      if (mounted) {
-        setState(() {
-          _isSpeechAvailable = false;
-          _speechErrorMessage = timedOut
-              ? 'انتهت مهلة تهيئة التعرف الصوتي (10 ثوانٍ) دون رد من خدمة التعرف على الجهاز — تأكد من وجود خدمة التعرف الصوتي (Google) وأنها محدّثة، ثم أعد المحاولة.'
-              : 'تعذّرت تهيئة التعرف الصوتي على هذا الجهاز — تأكد من وجود خدمة التعرف الصوتي (Google) ومنح إذن الميكروفون، ثم أعد المحاولة.';
-        });
-      }
-      return false;
-    } finally {
-      _speechInitializing = false;
-    }
-  }
-
-  void _onSpeechStatus(String status) {
-    debugPrint('Speech status changed: $status');
-    if (!mounted) return;
-
-    if (status == 'listening') {
-      // لا تُظهر «يستمع» إن ألغى المستخدم البدء أثناء انتظار
-      // التهيئة — وإلا يبقى الزر على «إيقاف» بعد الإلغاء.
-      if (_continuousVoiceActive && !_isSpeechListening) {
-        setState(() => _isSpeechListening = true);
-      }
-    } else if (status == 'notListening' || status == 'done') {
-      if (_isSpeechListening) {
-        setState(() => _isSpeechListening = false);
-      }
-      if (_continuousVoiceActive && _isRecitationMode) {
-        _scheduleSpeechRestart();
-      }
-    }
-  }
-
-  void _onSpeechError(dynamic error) {
-    if (!mounted) return;
-    final code = TasmeeSpeechSettings.errorCode(error);
-    // أخطاء الصمت المؤقتة: أعد الاستماع فقط، ولا تُحتسب.
-    if (TasmeeSpeechSettings.isIgnorableError(code)) {
-      if (_continuousVoiceActive && _isRecitationMode) {
-        _scheduleSpeechRestart();
-      }
-      return;
-    }
-    // فشل دون نت → جرّب الأونلاين مرة واحدة (الوضع التلقائي).
-    if (_listeningOnDevice &&
-        !_onlineFallbackTried &&
-        TasmeeSpeechSettings.isOfflineFailure(code)) {
-      _onlineFallbackTried = true;
-      _scheduleSpeechRestart();
-      return;
-    }
-    _speechErrorCount++;
-    if (_speechErrorCount >= 3) {
-      // ثلاث أخطاء متتالية: أوقف الصوت وحوّل إلى مسبار بدل
-      // إعادة التشغيل بلا حد (كانت الحلقة تدور إلى ما لا نهاية).
-      _continuousVoiceActive = false;
-      _speechRestartTimer?.cancel();
-      unawaited(_speech.stop());
-      _speechErrorCount = 0;
-      if (mounted) {
-        final qData = ref.read(quranDataProvider).valueOrNull;
-        setState(() {
-          _isSpeechListening = false;
-          _isMisbarActive = true;
-        });
-        if (qData != null) {
-          final pageAyahs =
-              qData.pages[_currentPage] ?? const <Ayah>[];
-          _loadNextMisbarQuestion(pageAyahs, qData);
-        }
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-                '${TasmeeSpeechSettings.describeError(error)} تم التحويل إلى «نمط مسبار».'),
-            backgroundColor: const Color(0xFF156575),
-            behavior: SnackBarBehavior.floating,
-            duration: const Duration(seconds: 5),
-          ),
-        );
-      }
-      return;
-    }
-    if (_continuousVoiceActive && _isRecitationMode) {
-      _scheduleSpeechRestart();
-    } else {
-      if (_isSpeechListening) {
-        setState(() => _isSpeechListening = false);
-      }
-    }
-  }
-
-  void _scheduleSpeechRestart({
-    Duration delay = const Duration(milliseconds: 300),
-  }) {
-    if (!_continuousVoiceActive || !_isRecitationMode || !mounted) return;
-    _speechRestartTimer?.cancel();
-    _speechRestartTimer = Timer(delay, () {
-      if (_continuousVoiceActive && _isRecitationMode && mounted) {
-        if (!_speech.isListening && !_isStartingListening) {
+          if (_listener.state != TasmeeListenerState.error) return;
           final pageAyahs = ref.read(quranDataProvider).valueOrNull?.pages[_currentPage] ?? const <Ayah>[];
-          _startListeningSession(pageAyahs);
-        }
+          _switchToMasbarNow(pageAyahs, failure);
+        });
       }
+    });
+    _listenerResultSubscription = _listener.results.listen((result) {
+      if (!mounted || !_continuousVoiceActive) return;
+      final pageAyahs =
+          ref.read(quranDataProvider).valueOrNull?.pages[_currentPage] ??
+              const <Ayah>[];
+      _lastSpokenWords = result.text;
+      _processSpeechRecitation(result.text, pageAyahs);
     });
   }
 
@@ -303,11 +184,11 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
     if (_continuousVoiceActive) {
       // Manual closing when user taps "إيقاف"
       _continuousVoiceActive = false;
-      _speechRestartTimer?.cancel();
-      await _speech.stop();
+      await _listener.stop();
       if (mounted) {
         setState(() {
           _isSpeechListening = false;
+          _listeningOnDevice = null;
           _lastSpokenWords = '';
           _activeMistakeAlert = null;
         });
@@ -344,8 +225,7 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
     }
 
     _continuousVoiceActive = true;
-    _onlineFallbackTried = false;
-    _speechErrorCount = 0;
+    _listeningOnDevice = null;
     await _startListeningSession(pageAyahs);
   }
 
@@ -410,234 +290,164 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
 
   Future<void> _startListeningSession(List<Ayah> pageAyahs) async {
     if (!_continuousVoiceActive || !mounted || !_isRecitationMode) return;
-    if (_isStartingListening || _speech.isListening) return;
-
-    _isStartingListening = true;
     _ensurePageTokens(pageAyahs);
     // أظهر حالة «جارٍ البدء…» على الزر فوراً؛ حالة مؤقتة تنتهي
     // حتماً بمهلة، فلا يبقى الزر عالقاً أبداً.
     if (mounted) setState(() {});
 
-    try {
-      // 1) التهيئة — بمهلة 10 ثوانٍ (كانت بلا مهلة فتعلق).
-      if (!_isSpeechAvailable) {
-        final ok = await _initSpeechRecognizer();
-        if (!ok) {
-          _failVoiceStart(
-            pageAyahs,
-            _speechErrorMessage ??
-                'تعذّرت تهيئة التعرف الصوتي على هذا الجهاز.',
-          );
-          return;
-        }
-      }
-      if (!_continuousVoiceActive || !mounted) return;
+    // 1ب) الفحص الأولي للاستماع المحلي (تهيئة + لغة عربية):
+    // إن تعذّر ينتقل التسميع فوراً إلى مسبار دون طلب إنترنت.
+    final offlineCheck = await _listener.checkOnDeviceSupport();
+    if (offlineCheck != null) {
+      _switchToMasbarNow(pageAyahs, offlineCheck);
+      return;
+    }
+    if (!_continuousVoiceActive || !mounted) return;
 
-      // 2) اللغات — مكالمة واحدة بمهلة 5 ثوانٍ (كانت مكالمتين
-      // بلا مهلة). وجود عربية في القائمة يعني أن الخدمة تدعمها،
-      // لا أن حزمة دون نت مثبّتة — لذا تُستخدم للقرار فقط.
-      List<stt.LocaleName> locales = const [];
-      try {
-        locales = await TasmeeSpeechSettings.withTimeout(
-          _speech.locales(),
-          TasmeeSpeechSettings.localesTimeout,
-          () => <stt.LocaleName>[],
-        );
-      } catch (_) {
-        locales = const [];
-      }
-      final localeToUse =
-          TasmeeSpeechSettings.pickArabicLocale(locales);
-      final hasArabic = localeToUse != null;
-      if (localeToUse == null) {
-        _failVoiceStart(
-          pageAyahs,
-          'لا توجد لغة عربية في التعرف الصوتي على هذا الجهاز — أضف العربية من إعدادات النظام أو استخدم «نمط مسبار».',
-        );
-        return;
-      }
-      if (!_continuousVoiceActive || !mounted) return;
+    // 2) اللغات: عربية فعلاً من المتاح على الجهاز (ar_SA أولاً).
+    // إن لم توجد عربية أصلاً فلا نبدأ استماعاً سيفشل، بل
+    // ننتقل إلى مسبار فوراً دون طلب إنترنت ودون محاولة
+    // أونلاين تلقائية؛ الأونلاين خيار لاحق صريح.
+    final locales = await _listener.availableLocales();
+    final localeToUse = TasmeeSpeech.pickArabicLocale(
+      locales.map((l) => l.localeId),
+    );
+    if (localeToUse == null) {
+      _switchToMasbarNow(pageAyahs, TasmeeStartFailure.noArabicLocale);
+      return;
+    }
+    if (!_continuousVoiceActive || !mounted) return;
 
-      // 3) الوضع المحفوظ والاتصال: دون نت إن كانت الحزمة مثبّتة،
-      // وإلا أونلاين عند وجود إنترنت (كان الكود يتجاهل الوضع
-      // المحفوظ ويختار دون نت دائماً عند وجود عربية في القائمة،
-      // مع أن وجودها لا يعني أن الحزمة مثبّتة).
-      final online = await _hasInternetSafe();
-      var onDevice = TasmeeSpeechSettings.resolveOnDevice(
-        mode: _speechMode,
-        offlinePackAvailable: hasArabic,
-        onlineAvailable: online,
-      );
-      if (_onlineFallbackTried) onDevice = false;
-      _listeningOnDevice = onDevice;
+    // دون نت أولاً دائماً إلا في وضع «أونلاين» الصريح.
+    final onDevice = _speechMode != TasmeeSpeechMode.onlineOnly;
+    if (!_continuousVoiceActive || !mounted) return;
 
-      // 4) بوابة الحزمة قبل بدء استماع نعرف أنه سيفشل.
-      if (_speechMode == TasmeeSpeechMode.offlineOnly && !hasArabic) {
-        _failVoiceStart(
-          pageAyahs,
-          'وضع «دون إنترنت فقط» يحتاج الحزمة العربية مثبّتة على الجهاز — نزّلها من إعدادات النظام أو بدّل الوضع إلى «تلقائي».',
-          showPackAction: true,
-        );
-        return;
-      }
-      if (_speechMode == TasmeeSpeechMode.auto &&
-          !hasArabic &&
-          !online) {
-        _failVoiceStart(
-          pageAyahs,
-          'لا حزمة عربية دون إنترنت ولا اتصال بالإنترنت — نزّل الحزمة العربية من إعدادات النظام أو اتصل بالإنترنت ثم أعد المحاولة.',
-          showPackAction: true,
-        );
-        return;
-      }
-      if (_speechMode == TasmeeSpeechMode.onlineOnly && !online) {
-        _failVoiceStart(
-          pageAyahs,
-          'وضع التسميع «أونلاين فقط» يحتاج إنترنت — تحقق من الاتصال أو بدّل الوضع إلى «تلقائي».',
-        );
-        return;
-      }
-      if (!_continuousVoiceActive || !mounted) return;
-
-      // 5) بدء الاستماع — بمهلة 10 ثوانٍ (كانت مكالمة المنصة
-      // بلا مهلة فتعلق إلى الأبد على بعض الأجهزة).
-      //
-      // إصلاح جذري (ديسمبر 2026): `SpeechToText.listen()` في
-      // speech_to_text 7.x يعيد Future يُكمل بـ null دائماً،
-      // فكان `listenResult == true` خطأً أبداً ويفشل كل بدء
-      // تسميع ثم يُلغى فوراً. الإشارة الصحيحة الوحيدة هي وصول
-      // حالة `listening` (أي `_speech.isListening == true`).
-      SpeechStartFailure? listenFailure;
-      var started = false;
-      var listenTimedOut = false;
-      try {
-        await TasmeeSpeechSettings.withTimeout<dynamic>(
-          _speech.listen(
-            onResult: (result) {
-              if (!mounted || !_continuousVoiceActive) return;
-              // نتيجة ناجحة: صفّر عدّاد الأخطاء المتتالية.
-              if (result.recognizedWords.isNotEmpty) {
-                _speechErrorCount = 0;
-              }
-              _lastSpokenWords = result.recognizedWords;
-              _processSpeechRecitation(result.recognizedWords, pageAyahs);
-            },
-            listenOptions: stt.SpeechListenOptions(
-              listenFor: const Duration(hours: 1),
-              pauseFor: const Duration(seconds: 12),
-              localeId: localeToUse,
-              listenMode: stt.ListenMode.confirmation, // Ultra-fast streaming partial recognition!
-              cancelOnError: false,
-              partialResults: true,
-              autoPunctuation: false, // Turn off punctuation latency
-              onDevice: onDevice, // تلقائي: دون نت إن أمكن، وإلا أونلاين
-            ),
-          ),
-          TasmeeSpeechSettings.listenStartTimeout,
-          () {
-            listenTimedOut = true;
-            return false;
-          },
-        );
-        if (listenTimedOut) {
-          listenFailure = SpeechStartFailure.listenTimeout;
-        } else {
-          // listen() عاد دون رمي: لا يعني أن الاستماع بدأ —
-          // المنصة قد ترفض بصمت (بلا حزمة دون نت مثلاً). انتظر
-          // حالة `listening` الفعلية بمهلة قصيرة.
-          started = await TasmeeSpeechSettings.waitForListening(
-            isListening: () => _speech.isListening,
-            timeout: const Duration(seconds: 5),
-          );
-          if (!started) {
-            listenFailure = SpeechStartFailure.listenRejected;
-          }
-        }
-      } catch (e) {
-        debugPrint('Speech listen call error: $e');
-        listenFailure = TasmeeSpeechSettings.classifyListenFailure(
-          timedOut: false,
-          threw: true,
-          errorCode: TasmeeSpeechSettings.errorCode(e),
-        );
-      }
-      if (!started) {
-        // بدء متأخر محتمل بعد المهلة: ألغِه كي لا يعمل
-        // الميكروفون في الخلفية دون أن يعرف المستخدم.
-        unawaited(_speech.cancel());
-        // فشل بدء الاستماع دون نت → جرّب الأونلاين مرة واحدة.
-        // قبل إعادة المحاولة: صفّر عدّاد الأخطاء (أخطاء محاولة
-        // دون نت لا تُحتسب على المحاولة الأونلاين)، وأمهل
-        // المعرّف 800ms ليتحرر بعد الإلغاء.
-        if (onDevice &&
-            _speechMode == TasmeeSpeechMode.auto &&
-            !_onlineFallbackTried) {
-          _onlineFallbackTried = true;
-          _speechErrorCount = 0;
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text(
-                    'تعذّر بدء التعرف دون إنترنت — سأحاول أونلاين.'),
-                behavior: SnackBarBehavior.floating,
-                duration: Duration(seconds: 3),
-              ),
-            );
-          }
-          _scheduleSpeechRestart(delay: const Duration(milliseconds: 800));
-          return;
-        }
-        _failVoiceStart(
-          pageAyahs,
-          TasmeeSpeechSettings.describeStartFailure(
-            listenFailure ?? SpeechStartFailure.listenRejected,
-          ),
-        );
-        return;
-      }
-      if (mounted && _continuousVoiceActive && !_isSpeechListening) {
-        setState(() => _isSpeechListening = true);
-      }
-    } finally {
-      _isStartingListening = false;
-      if (mounted) setState(() {});
+    // 4) بدء الاستماع عبر المستمع المشترك: لا انتظار بمهلة
+    // لمستقبل listen()، بل انتظار حالة listening الفعلية.
+    // أخطاء البدء يبلّغ عنها هذا المسار نفسه (انظر
+    // _suppressListenerErrorUntil) فلا يظهر الخطأ مرتين.
+    // نافذة الكتم تغطي مهلة البدء كاملة (8 ثوانٍ) + هامش،
+    // وإلا أبلغ اشتراك الحالة عن نفس الفشل مرة ثانية.
+    _suppressListenerErrorUntil = DateTime.now().add(
+      TasmeeSpeech.listenStartTimeout + const Duration(seconds: 3),
+    );
+    var failure = await _listener.startListening(
+      localeId: localeToUse,
+      onDevice: onDevice,
+      listenMode: TasmeeListenMode.confirmation,
+    );
+    if (failure != null) {
+      // أي فشل في بدء دون نت (أو الأونلاين الصريح): مسبار
+      // فوراً دون محاولة أخرى تلقائية ودون رسالة مهلة عامة.
+      _switchToMasbarNow(pageAyahs, failure);
+      return;
+    }
+    if (mounted && _continuousVoiceActive) {
+      setState(() {
+        _isSpeechListening = true;
+        _listeningOnDevice = onDevice;
+      });
     }
   }
 
-  /// ينهي محاولة بدء تسميع فاشلة: يعيد الزر إلى «تسميع صوتي»
-  /// (لا يبقى عالقاً على «إيقاف»)، ويعرض السبب الحقيقي، ويحوّل
-  /// إلى «نمط مسبار» كبديل يعمل دائماً دون صوت.
-  void _failVoiceStart(
+  /// التحويل الفوري إلى نمط مسبار عند تعذّر الصوت: يعيد زر
+  /// الأعلى إلى «التسميع» (لا يبقى عالقاً على «إيقاف»)،
+  /// ويُفعّل مسبار من نفس موضع الكلمة، ويعرض إشعاراً (لا
+  /// شاشة خطأ حمراء) يسمّي السبب ويؤكد استمرار التسميع
+  /// باللمس، مع إجراء لاحق صريح: «جرّب أونلاين».
+  void _switchToMasbarNow(
     List<Ayah> pageAyahs,
-    String message, {
-    bool showPackAction = false,
-  }) {
+    TasmeeStartFailure failure,
+  ) {
     _continuousVoiceActive = false;
     if (!mounted) return;
     final qData = ref.read(quranDataProvider).valueOrNull;
     setState(() {
       _isSpeechListening = false;
+      _listeningOnDevice = null;
       _isMisbarActive = true;
+      _selectedMisbarOptionIndex = null;
     });
     if (qData != null) {
       _loadNextMisbarQuestion(pageAyahs, qData);
     }
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('$message تم التحويل إلى «نمط مسبار».'),
-        backgroundColor: const Color(0xFF156575),
+        content: Text(TasmeeSpeech.masbarNoticeFor(failure)),
+        backgroundColor: const Color(0xFF0B3D2E),
         behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 5),
-        action: showPackAction
-            ? SnackBarAction(
-                label: 'تنزيل الحزمة',
-                textColor: Colors.white,
-                onPressed: () {
-                  unawaited(ArabicSpeechPackService.instance
-                      .openDownloadSettings());
-                },
-              )
-            : null,
+        duration: const Duration(seconds: 6),
+        action: SnackBarAction(
+          label: 'جرّب أونلاين',
+          textColor: Colors.white,
+          onPressed: () => _tryOnlineVoice(pageAyahs),
+        ),
+      ),
+    );
+  }
+
+  /// خيار لاحق صريح فقط (لا يُستدعى تلقائياً أبداً): من داخل
+  /// نمط مسبار، يجرّب الصوت أونلاين مرة واحدة. عند نجاحه يعود
+  /// التسميع الصوتي (أونلاين) ويخرج من مسبار؛ وعند فشله تبقى
+  /// الجلسة في مسبار دون توقف.
+  Future<void> _tryOnlineVoice(List<Ayah> pageAyahs) async {
+    if (!mounted || !_isRecitationMode || !_isMisbarActive) return;
+    if (!await _hasInternetSafe()) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'لا يوجد اتصال إنترنت — أكمل في نمط مسبار، وأعد المحاولة أونلاين عند توفر الإنترنت.',
+          ),
+          backgroundColor: Color(0xFFD32F2F),
+          behavior: SnackBarBehavior.floating,
+          duration: Duration(seconds: 4),
+        ),
+      );
+      return;
+    }
+    final locales = await _listener.availableLocales();
+    final localeId = TasmeeSpeech.pickArabicLocale(
+          locales.map((l) => l.localeId),
+        ) ??
+        'ar-SA';
+    _continuousVoiceActive = true;
+    _suppressListenerErrorUntil = DateTime.now().add(
+      TasmeeSpeech.listenStartTimeout + const Duration(seconds: 3),
+    );
+    final failure = await _listener.startListening(
+      localeId: localeId,
+      onDevice: false,
+      listenMode: TasmeeListenMode.confirmation,
+    );
+    if (!mounted) return;
+    if (failure != null) {
+      _continuousVoiceActive = false;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '${TasmeeStartFailure.dualModeFailed.message} — أكمل في نمط مسبار دون توقف.',
+          ),
+          backgroundColor: const Color(0xFFD32F2F),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 6),
+        ),
+      );
+      return;
+    }
+    setState(() {
+      _isMisbarActive = false;
+      _currentMisbarQuestion = null;
+      _selectedMisbarOptionIndex = null;
+      _isSpeechListening = true;
+      _listeningOnDevice = false;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('عاد التسميع الصوتي — الوضع: أونلاين.'),
+        backgroundColor: Color(0xFF0B3D2E),
+        behavior: SnackBarBehavior.floating,
+        duration: Duration(seconds: 3),
       ),
     );
   }
@@ -646,9 +456,9 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
   /// عادة، لكن لا نترك مسار البدء معلقاً على أي استدعاء.
   Future<bool> _hasInternetSafe() async {
     try {
-      return await TasmeeSpeechSettings.withTimeout(
-        TasmeeSpeechSettings.hasInternet(),
-        TasmeeSpeechSettings.connectivityTimeout,
+      return await TasmeeSpeech.withTimeout(
+        TasmeeSpeech.hasInternet(),
+        TasmeeSpeech.connectivityTimeout,
         () => false,
       );
     } catch (_) {
@@ -767,6 +577,12 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
         wordIndex: targetToken.wordIndexInAyah,
         wordText: targetToken.rawWord,
         timestamp: DateTime.now(),
+        type: HifzMistakeType.substituted,
+        spokenText: spoken,
+        editDistance: RecitationEngine.levenshteinDistance(
+          spoken,
+          targetToken.normalizedWord,
+        ),
       );
       MistakesStore.instance.addMistake(mistake);
     } catch (_) {}
@@ -904,38 +720,61 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
     }
   }
 
-  void _toggleRecitationModeForCurrentPage() {
-    final pageAyahs = ref.read(quranDataProvider).valueOrNull?.pages[_currentPage] ?? const <Ayah>[];
-    setState(() {
-      if (!_isRecitationMode) {
+  /// زر التسميع الوحيد في هذه الشاشة (في الأعلى): يبدأ التسميع
+  /// الصوتي ويوقفه. عند التفعيل يدخل وضع التسميع ويبدأ الاستماع
+  /// فوراً؛ وعند الإيقاف يوقف الاستماع ويخرج من الوضع — دون
+  /// التخلص من المستمع أبداً (إلا عند التخلص من الشاشة نفسها
+  /// في dispose)، فالزر نفسه سيعيد بدء التسميع لاحقاً.
+  /// (إصلاح: النسخة السابقة كانت تلغي اشتراكات المستمع وتتخلص
+  /// منه عند الإيقاف، فيتعطل زر التسميع نهائياً حتى إعادة فتح
+  /// الصفحة، وكانت لا تستدعي بدء الاستماع أصلاً.)
+  Future<void> _toggleRecitationModeForCurrentPage() async {
+    final pageAyahs =
+        ref.read(quranDataProvider).valueOrNull?.pages[_currentPage] ??
+            const <Ayah>[];
+    if (!_isRecitationMode) {
+      setState(() {
         _isRecitationMode = true;
         _resetRecitationState(pageAyahs);
         if (_audioPlayer.playing) {
           _audioPlayer.pause();
         }
-      } else {
-        _isRecitationMode = false;
-        _isMisbarActive = false;
-        _continuousVoiceActive = false;
-        _speechRestartTimer?.cancel();
-        _misbarAutoAdvanceTimer?.cancel();
-        _speech.stop();
-        _isSpeechListening = false;
-        _resetRecitationState();
-      }
+      });
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'تم تفعيل وضع التسميع للصفحة ${toArabicDigits(_currentPage)} — جارٍ بدء الاستماع…',
+            style: const TextStyle(fontFamily: 'Amiri'),
+          ),
+          backgroundColor: const Color(0xFF0B3D2E),
+          duration: const Duration(seconds: 2),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      // بدء الاستماع من هذا الزر وحده.
+      await _toggleVoiceRecitation(pageAyahs);
+      return;
+    }
+    _continuousVoiceActive = false;
+    _misbarAutoAdvanceTimer?.cancel();
+    unawaited(_listener.stop());
+    setState(() {
+      _isRecitationMode = false;
+      _isMisbarActive = false;
+      _isSpeechListening = false;
+      _lastSpokenWords = '';
+      _activeMistakeAlert = null;
+      _resetRecitationState();
     });
-
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
+      const SnackBar(
         content: Text(
-          _isRecitationMode
-              ? 'تم تفعيل وضع التسميع للصفحة ${toArabicDigits(_currentPage)}. الكلمات مخفية، انقر لكشفها أو استخدم نمط مسبار أو التسميع الصوتي.'
-              : 'تم إيقاف وضع التسميع والعودة للقراءة العادية.',
-          style: const TextStyle(fontFamily: 'Amiri'),
+          'تم إيقاف التسميع والعودة للقراءة العادية.',
+          style: TextStyle(fontFamily: 'Amiri'),
         ),
-        backgroundColor: _isRecitationMode ? const Color(0xFF0B3D2E) : null,
-        duration: const Duration(seconds: 3),
+        duration: const Duration(seconds: 2),
         behavior: SnackBarBehavior.floating,
       ),
     );
@@ -1105,11 +944,11 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
   @override
   void initState() {
     super.initState();
-    _speech = stt.SpeechToText();
-    _initSpeechRecognizer();
+    _listener = TasmeeListener(recognizer: SpeechToTextRecognizer());
+    _subscribeToListener();
     // وضع التعرف الذي اختاره المستخدم (من شاشة التسميع) — يُحمل
     // مرة واحدة عند فتح الصفحة، والافتراضي تلقائي.
-    unawaited(TasmeeSpeechSettings.loadMode().then((mode) {
+    unawaited(TasmeeSpeech.loadMode().then((mode) {
       if (mounted) setState(() => _speechMode = mode);
     }));
     _currentPage = widget.initialPage;
@@ -1165,7 +1004,11 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
         final data = ref.read(quranDataProvider).valueOrNull;
         if (data != null) {
           final pageAyahs = data.pages[_currentPage] ?? const <Ayah>[];
-          _startListeningSession(pageAyahs);
+          // بدء الاستماع عبر زر التسميع نفسه: الاستدعاء المباشر
+          // لـ _startListeningSession كان يعود فوراً لأن
+          // _continuousVoiceActive ما زال false، فلا يبدأ
+          // التسميع أبداً عند الدخول من سؤال «اقرأ من …».
+          unawaited(_toggleVoiceRecitation(pageAyahs));
         }
       }
     });
@@ -1174,10 +1017,12 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
   @override
   void dispose() {
     _continuousVoiceActive = false;
-    _speechRestartTimer?.cancel();
     _mistakeAlertTimer?.cancel();
     _misbarAutoAdvanceTimer?.cancel();
-    _speech.stop();
+    unawaited(_listener.stop());
+    _listenerStateSubscription?.cancel();
+    _listenerResultSubscription?.cancel();
+    _listener.dispose();
     _playerStateSubscription?.cancel();
     _indexSubscription?.cancel();
     // Do NOT dispose _audioPlayer (shared singleton). Pause if this page was active.
@@ -2591,6 +2436,26 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                 children: [
                   const Icon(Icons.mic_rounded, color: Colors.redAccent, size: 16),
                   const SizedBox(width: 8),
+                  // الوضع المستخدم في الاستماع الحالي.
+                  if (_listeningOnDevice != null) ...[
+                    Icon(
+                      _listeningOnDevice!
+                          ? Icons.devices_rounded
+                          : Icons.wifi_rounded,
+                      color: goldCol,
+                      size: 14,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      _listeningOnDevice! ? 'دون إنترنت' : 'أونلاين',
+                      style: TextStyle(
+                        color: goldCol,
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
                   Flexible(
                     child: Text(
                       'المسموع: $_lastSpokenWords',
@@ -2651,72 +2516,14 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                   ),
                   const SizedBox(width: 2),
 
-                  // 2. Misbar Mode (نمط مسبار لاختيار الكلمة التالية)
-                  ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: _isMisbarActive
-                          ? const Color(0xFF0B3D2E)
-                          : (isDark ? AndalusianPalette.darkSurface : const Color(0xFFF0EAE1)),
-                      foregroundColor: _isMisbarActive
-                          ? const Color(0xFFC5A059)
-                          : (isDark ? AndalusianPalette.darkTextPrimary : const Color(0xFF0B3D2E)),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(20),
-                        side: BorderSide(
-                          color: _isMisbarActive
-                              ? const Color(0xFFC5A059)
-                              : borderCol.withValues(alpha: 0.6),
-                        ),
-                      ),
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                    ),
-                    icon: Icon(
-                      Icons.quiz_rounded,
-                      size: 15,
-                      color: _isMisbarActive ? const Color(0xFFC5A059) : goldCol,
-                    ),
-                    label: Text(
-                      _isMisbarActive ? 'إغلاق مسبار' : 'نمط مسبار',
-                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11),
-                    ),
-                    onPressed: () => _toggleMisbarMode(pageAyahs, data),
-                  ),
-                  const SizedBox(width: 4),
+                  // زر التسميع الوحيد في هذه الشاشة هو زر الأعلى
+                  // («التسميع» / «إيقاف التسميع»)؛ حُذف من هذا
+                  // الشريط السفلي زر «تسميع صوتي» وزر «نمط مسبار»
+                  // نهائياً (ديسمبر 2026 بطلب سالم)، ويبقى «نمط
+                  // مسبار» خياراً صريحاً فقط في رسالة الخطأ عند
+                  // تعذر الصوت.
 
-                  // 3. Voice Recitation (تسجيل صوت ومتابعة النص)
-                  ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: (_isSpeechListening || _continuousVoiceActive)
-                          ? const Color(0xFFD32F2F)
-                          : (isDark ? AndalusianPalette.darkPrimary : AndalusianPalette.lightPrimary),
-                      foregroundColor: Colors.white,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                    ),
-                    icon: _isStartingListening
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white,
-                            ),
-                          )
-                        : Icon(
-                            (_isSpeechListening || _continuousVoiceActive) ? Icons.mic_rounded : Icons.mic_none_rounded,
-                            size: 16,
-                          ),
-                    label: Text(
-                      _isStartingListening
-                          ? 'جارٍ البدء…'
-                          : ((_isSpeechListening || _continuousVoiceActive) ? 'إيقاف' : 'تسميع صوتي'),
-                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11),
-                    ),
-                    onPressed: () => _toggleVoiceRecitation(pageAyahs),
-                  ),
-                  const SizedBox(width: 4),
-
-                  // 4. Progressive Ayah Reveal (كشف تدريجي للآيات)
+                  // 2. Progressive Ayah Reveal (كشف تدريجي للآيات)
                   ElevatedButton.icon(
                     style: ElevatedButton.styleFrom(
                       backgroundColor: goldCol,
@@ -2974,7 +2781,7 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
             ),
             const SizedBox(height: 6),
 
-            // Bottom Actions: Hint and Skip
+            // Bottom Actions: Hint, Skip, and try online voice later
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
@@ -2996,6 +2803,12 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                       ),
                     );
                   },
+                ),
+                TextButton.icon(
+                  style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2)),
+                  icon: Icon(Icons.wifi_rounded, size: 15, color: goldCol),
+                  label: Text('جرّب أونلاين', style: TextStyle(fontSize: 11, color: goldCol)),
+                  onPressed: () => _tryOnlineVoice(pageAyahs),
                 ),
                 TextButton.icon(
                   style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2)),

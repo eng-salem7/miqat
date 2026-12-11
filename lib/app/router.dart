@@ -12,6 +12,7 @@ import '../features/hifz/presentation/screens/hifz_quiz_setup_screen.dart';
 import '../features/hifz/presentation/screens/tasmee_screen.dart';
 import '../features/hifz/presentation/screens/daily_review_screen.dart';
 import '../features/prayer_times/presentation/screens/qibla_compass_screen.dart';
+import '../features/prayer_learning/presentation/screens/prayer_learning_screen.dart';
 import '../features/search/presentation/screens/unified_search_screen.dart';
 import '../features/about/presentation/screens/about_developer_screen.dart';
 import 'home_shell.dart';
@@ -93,6 +94,10 @@ final GoRouter appRouter = GoRouter(
         GoRoute(
           path: 'qibla',
           builder: (context, state) => const QiblaCompassScreen(),
+        ),
+        GoRoute(
+          path: 'prayer-learning',
+          builder: (context, state) => const PrayerLearningScreen(),
         ),
         GoRoute(
           path: 'about-developer',

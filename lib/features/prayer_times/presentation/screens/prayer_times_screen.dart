@@ -261,6 +261,21 @@ class _PrayerTimesScreenState extends ConsumerState<PrayerTimesScreen> {
       body: ListView(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         children: [
+          // بطاقة تعلّم الصلاة: أركان الصلاة وعرض متحرك تفاعلي لخطواتها.
+          Card(
+            color: goldCol.withValues(alpha: 0.14),
+            child: ListTile(
+              leading: Icon(Icons.self_improvement_rounded, color: goldCol, size: 32),
+              title: const Text(
+                'تعلّم الصلاة خطوة بخطوة',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              subtitle: const Text('أركان الصلاة الـ 18 وعرض متحرك تفاعلي للحركات'),
+              trailing: const Icon(Icons.arrow_back_ios_new_rounded, size: 18),
+              onTap: () => context.push('/prayer-learning'),
+            ),
+          ),
+          const SizedBox(height: 12),
           // 1. Header Card: Location, Dates & Live Countdown
           Container(
             padding: const EdgeInsets.all(16),

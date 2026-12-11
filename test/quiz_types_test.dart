@@ -182,23 +182,31 @@ void main() {
       }
     });
 
-    test('سؤال رقم الآية للبقرة آية 1 إجابته الصحيحة ١', () {
+    test('سؤال «ما رقم هذه الآية؟» محذوف نهائياً ولا يظهر أبداً', () {
+      // بطلب سالم (ديسمبر 2026): هذا النوع حُذف بالكامل من المولّد.
+      // نولّد دفعات كثيرة على بيانات مصغّرة وكاملة، ونثبت أن لا
+      // سؤال واحد يسأل عن رقم الآية، لا في العنوان ولا في الشرح.
+      expect(QuizType.values.length, 9);
       final d = syntheticData();
-      final questions = generateUntil(
-        d,
-        (qs) => qs.any(
-          (q) => q.type == QuizType.ayahNumber && q.ayahNumber == 1,
-        ),
-      );
-      final numberQs = questions.where(
-        (q) => q.type == QuizType.ayahNumber && q.ayahNumber == 1,
-      );
-      expect(numberQs, isNotEmpty);
-      for (final q in numberQs) {
-        expect(
-          q.options.singleWhere((o) => o.isCorrect).text,
-          '١',
+      for (var i = 0; i < 50; i++) {
+        final batch = QuizGeneratorService.generateQuiz(
+          quranData: d,
+          targetSurahNumbers: [1, 2, 3, 112],
+          count: 10,
         );
+        for (final q in batch) {
+          expect(q.prompt.contains('ما رقم هذه الآية'), isFalse,
+              reason: 'ظهر سؤال رقم آية محذوف: ${q.prompt}');
+          expect(q.explanation?.contains('رقم هذه الآية'), isFalse);
+        }
+      }
+      for (var i = 0; i < 5; i++) {
+        final batch = generateAll(count: 300);
+        expect(batch, isNotEmpty);
+        for (final q in batch) {
+          expect(q.prompt.contains('ما رقم هذه الآية'), isFalse,
+              reason: 'ظهر سؤال رقم آية محذوف: ${q.prompt}');
+        }
       }
     });
 
@@ -226,7 +234,7 @@ void main() {
   });
 
   group('كل الأنواع تظهر في التوليد', () {
-    test('الأنواع الـ 10 كلها تظهر في 300 سؤال', () {
+    test('الأنواع الـ 9 كلها تظهر في 300 سؤال', () {
       final questions = generateAll();
       expect(questions.length, greaterThan(100));
       final seen = questions.map((q) => q.type).toSet();
@@ -325,19 +333,19 @@ void main() {
       }
     });
 
-    test('ما رقم هذه الآية؟: الإجابة الصحيحة رقم الآية نفسه', () {
-      final questions = generateAll();
-      final numberQs =
-          questions.where((q) => q.type == QuizType.ayahNumber);
-      expect(numberQs, isNotEmpty);
-      for (final q in numberQs) {
-        expect(q.options.length, 4);
-        expect(q.options.where((o) => o.isCorrect).length, 1);
-        expect(
-          q.options.singleWhere((o) => o.isCorrect).text,
-          toArabicDigits(q.ayahNumber),
-        );
-      }
+    test('لا سؤال «ما رقم هذه الآية؟» في أي توليد', () {
+      // إثبات ثانٍ مستقل: نوع ayahNumber حُذف من QuizType أصلاً،
+      // فلا يمكن توليده؛ والتأكيد هنا نصي على كل الأسئلة المولدة.
+      final questions = generateAll(count: 500);
+      expect(questions, isNotEmpty);
+      expect(
+        questions.where((q) => q.prompt.contains('ما رقم هذه الآية')),
+        isEmpty,
+      );
+      expect(
+        questions.where((q) => q.prompt.contains('ما رقم الآية')),
+        isEmpty,
+      );
     });
 
     test('في أي سورة وردت هذه الكلمة؟: الكلمة في السورة الصحيحة فقط', () {

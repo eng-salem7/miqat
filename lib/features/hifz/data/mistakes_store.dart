@@ -106,6 +106,7 @@ class MistakesStore {
     String spokenText = '',
     String tajweedNote = '',
     String audioPath = '',
+    int? editDistance,
   }) async {
     final now = DateTime.now();
     await addMistake(HifzMistake(
@@ -121,6 +122,7 @@ class MistakesStore {
       spokenText: spokenText,
       tajweedNote: tajweedNote,
       audioPath: audioPath,
+      editDistance: editDistance,
       consecutiveCorrect: 0,
       // مستحق للمراجعة في اليوم نفسه، ليستطيع المستخدم مراجعة أخطاء
       // جلسته فوراً في «الاختبار اليومي». بعد إجابة صحيحة يتباعد

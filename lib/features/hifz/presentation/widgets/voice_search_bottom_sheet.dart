@@ -3,12 +3,12 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:permission_handler/permission_handler.dart';
-import 'package:speech_to_text/speech_to_text.dart' as stt;
 
 import 'package:miqat/features/quran/domain/quran_models.dart';
 import 'package:miqat/features/quran/domain/quran_text.dart';
 import 'package:miqat/features/hifz/data/arabic_normalizer.dart';
-import 'package:miqat/features/hifz/data/tasmee_speech_settings.dart';
+import 'package:miqat/features/hifz/data/tasmee_listener.dart';
+import 'package:miqat/features/hifz/data/tasmee_speech.dart';
 import 'package:miqat/features/hifz/data/voice_ayah_search_service.dart';
 
 /// Module 4: البحث عن الآية بالصوت (Voice Ayah Search)
@@ -34,11 +34,12 @@ class VoiceSearchBottomSheet extends StatefulWidget {
 
 class _VoiceSearchBottomSheetState extends State<VoiceSearchBottomSheet>
     with SingleTickerProviderStateMixin {
-  late stt.SpeechToText _speech;
+  late final TasmeeListener _listener;
+  StreamSubscription<TasmeeListenerState>? _listenerStateSubscription;
+  StreamSubscription<TasmeeListenResult>? _listenerResultSubscription;
   late AnimationController _animController;
   late Animation<double> _scaleAnimation;
 
-  bool _isInitialized = false;
   bool _isListening = false;
   // حارس بدء: _startListening بلا حارس كان يقبل ضغطتين أثناء
   // البدء فيبدأ جلستين متزامنتين.
@@ -48,7 +49,6 @@ class _VoiceSearchBottomSheetState extends State<VoiceSearchBottomSheet>
   // onDevice: true دائماً فيفشل البحث أونلاين وأوفلاين معاً عند
   // غياب الحزمة.
   bool? _listeningOnDevice;
-  String _localeId = 'ar_SA';
   String _wordsSpoken = '';
   String? _errorMessage;
   List<Ayah> _matchedAyahs = [];
@@ -59,7 +59,29 @@ class _VoiceSearchBottomSheetState extends State<VoiceSearchBottomSheet>
   @override
   void initState() {
     super.initState();
-    _speech = stt.SpeechToText();
+    _listener = TasmeeListener(
+      recognizer: SpeechToTextRecognizer(),
+      continuous: false,
+    );
+    _listenerStateSubscription = _listener.states.listen((state) {
+      if (!mounted) return;
+      setState(() {
+        _isListening = state == TasmeeListenerState.listening;
+      });
+      if (state == TasmeeListenerState.error && mounted) {
+        setState(() {
+          _errorMessage =
+              '${_listener.lastErrorMessage ?? 'تعذّر التعرف الصوتي — أعد المحاولة.'} أو اكتب نص الآية يدوياً.';
+        });
+      }
+    });
+    _listenerResultSubscription = _listener.results.listen((result) {
+      if (!mounted) return;
+      setState(() {
+        _wordsSpoken = result.text;
+      });
+      _performSearch(result.text);
+    });
 
     _animController = AnimationController(
       vsync: this,
@@ -76,7 +98,10 @@ class _VoiceSearchBottomSheetState extends State<VoiceSearchBottomSheet>
   @override
   void dispose() {
     _animController.dispose();
-    _speech.stop();
+    _listenerStateSubscription?.cancel();
+    _listenerResultSubscription?.cancel();
+    unawaited(_listener.stop());
+    _listener.dispose();
     _manualSearchCtrl.dispose();
     super.dispose();
   }
@@ -96,101 +121,11 @@ class _VoiceSearchBottomSheetState extends State<VoiceSearchBottomSheet>
       }
       return;
     }
-    try {
-      // التهيئة مع إعادة محاولة واحدة قبل الحكم بعدم التوفر،
-      // وبمهلة: initialize() بلا مهلة تعلّق فتح الورقة إلى الأبد
-      // إن لم تردّ خدمة التعرف على الجهاز.
-      var available = false;
-      var initTimedOut = false;
-      for (var attempt = 0; attempt < 2 && !available; attempt++) {
-        try {
-          available = await TasmeeSpeechSettings.withTimeout<bool>(
-            _speech.initialize(
-              onStatus: (status) {
-                if (mounted) {
-                  setState(() {
-                    _isListening = (status == 'listening');
-                  });
-                }
-              },
-              onError: (errorNotification) {
-                if (mounted) {
-                  setState(() {
-                    _errorMessage =
-                        '${TasmeeSpeechSettings.describeError(errorNotification)} يمكنك كتابة الآية يدوياً.';
-                    _isListening = false;
-                  });
-                }
-              },
-            ),
-            TasmeeSpeechSettings.initTimeout,
-            () {
-              initTimedOut = true;
-              return false;
-            },
-          );
-        } catch (_) {
-          available = false;
-        }
-        if (!available && attempt == 0) {
-          await Future.delayed(const Duration(milliseconds: 500));
-        }
-      }
-
-      if (mounted) {
-        // اختر لغة عربية متوفرة على الجهاز، ويفضّل ar_SA.
-        // إن لم توجد عربية أصلاً فلا نبدأ استماعاً سيفشل.
-        // locales() بمهلة أيضاً: بلا مهلة تعلّق الورقة هنا.
-        String? localeId;
-        var localesTimedOut = false;
-        try {
-          final locales =
-              await TasmeeSpeechSettings.withTimeout<List<stt.LocaleName>>(
-            _speech.locales(),
-            TasmeeSpeechSettings.localesTimeout,
-            () {
-              localesTimedOut = true;
-              return const <stt.LocaleName>[];
-            },
-          );
-          localeId = TasmeeSpeechSettings.pickArabicLocale(locales);
-        } catch (_) {
-          localeId = null;
-        }
-        if (localeId == null) {
-          setState(() {
-            _errorMessage = localesTimedOut
-                ? 'تعذّر فحص لغات التعرف الصوتي (انتهت المهلة) — أعد المحاولة، أو اكتب نص الآية يدوياً.'
-                : 'لا توجد لغة عربية في التعرف الصوتي على هذا الجهاز — أضف العربية من إعدادات النظام، أو اكتب نص الآية يدوياً.';
-          });
-          return;
-        }
-        _localeId = localeId;
-        setState(() {
-          _isInitialized = available;
-        });
-
-        if (available) {
-          _startListening();
-        } else {
-          setState(() {
-            _errorMessage = initTimedOut
-                ? 'تعذّرت تهيئة التعرف الصوتي (انتهت المهلة) — تأكد من خدمة التعرف الصوتي (Google) ثم أعد المحاولة، أو اكتب نص الآية يدوياً.'
-                : 'ميزة التعرف الصوتي غير مدعومة على هذا الجهاز، يمكنك استخدام البحث اليدوي أدناه.';
-          });
-        }
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _errorMessage = 'تعذر تشغيل الميكروفون: $e';
-        });
-      }
-    }
+    await _startListening();
   }
 
-  void _startListening() async {
-    if (!_isInitialized || _isStarting || _isListening) return;
+  Future<void> _startListening() async {
+    if (_isStarting || _isListening) return;
     _isStarting = true;
     try {
       setState(() {
@@ -200,102 +135,78 @@ class _VoiceSearchBottomSheetState extends State<VoiceSearchBottomSheet>
         _matchedHits = [];
       });
 
-      // الوضع التلقائي: دون نت إن كانت العربية متاحة على الجهاز،
-      // وإلا أونلاين عند وجود إنترنت.
-      // locales() بمهلة: بلا مهلة يعلّق البدء إن لم تردّ الخدمة.
-      var onDevice = true;
-      try {
-        final locales =
-            await TasmeeSpeechSettings.withTimeout<List<stt.LocaleName>>(
-          _speech.locales(),
-          TasmeeSpeechSettings.localesTimeout,
-          () => const <stt.LocaleName>[],
-        );
-        final hasArabic =
-            TasmeeSpeechSettings.pickArabicLocale(locales) != null;
-        final online = await TasmeeSpeechSettings.hasInternet();
-        onDevice = hasArabic ? true : (online ? false : true);
-      } catch (_) {
-        if (mounted) {
-          setState(() {
-            _errorMessage =
-                'تعذّر فحص لغات التعرف الصوتي — أعد المحاولة، أو اكتب نص الآية يدوياً.';
-          });
-        }
+      final initFailure = await _listener.ensureInitialized();
+      if (!mounted) return;
+      if (initFailure != null) {
+        setState(() {
+          _errorMessage = '${initFailure.message} أو اكتب نص الآية يدوياً.';
+        });
         return;
       }
+
+      // اختر لغة عربية متوفرة على الجهاز، ويفضّل ar_SA.
+      final locales = await _listener.availableLocales();
+      final localeId = TasmeeSpeech.pickArabicLocale(
+        locales.map((l) => l.localeId),
+      );
+      if (localeId == null) {
+        setState(() {
+          _errorMessage =
+              'لا توجد لغة عربية في التعرف الصوتي على هذا الجهاز — أضف العربية من إعدادات النظام، أو اكتب نص الآية يدوياً.';
+        });
+        return;
+      }
+
+      // الوضع التلقائي: دون نت إن كانت العربية متاحة على الجهاز،
+      // وإلا أونلاين عند وجود إنترنت.
+      final online = await TasmeeSpeech.hasInternet();
+      final onDevice = TasmeeSpeech.resolveOnDevice(
+        mode: TasmeeSpeechMode.auto,
+        offlinePackAvailable: true,
+        onlineAvailable: online,
+      );
       _listeningOnDevice = onDevice;
 
-      // بدء الاستماع بمهلة: listen() بلا مهلة يعلّق الميكروفون
-      // إلى الأبد إن لم تردّ خدمة التعرف على الجهاز.
-      //
-      // إصلاح جذري (ديسمبر 2026): `SpeechToText.listen()` في
-      // speech_to_text 7.x يعيد Future يُكمل بـ null دائماً،
-      // فكان `listenResult == true` خطأً أبداً. الإشارة الصحيحة
-      // الوحيدة هي وصول حالة `listening`.
-      SpeechStartFailure? listenFailure;
-      var started = false;
-      var listenTimedOut = false;
-      try {
-        await TasmeeSpeechSettings.withTimeout<dynamic>(
-          _speech.listen(
-            onResult: (result) {
-              if (mounted) {
-                setState(() {
-                  _wordsSpoken = result.recognizedWords;
-                });
-                _performSearch(result.recognizedWords);
-              }
-            },
-            listenOptions: stt.SpeechListenOptions(
-              listenMode: stt.ListenMode.confirmation,
-              localeId: _localeId,
-              listenFor: const Duration(seconds: 60),
-              pauseFor: const Duration(seconds: 8),
-              partialResults: true,
-              cancelOnError: false,
-              // الوضع التلقائي: دون نت إن أمكن، وإلا أونلاين (كان
-              // onDevice: true دائماً فيفشل عند غياب الحزمة).
-              onDevice: onDevice,
-            ),
-          ),
-          TasmeeSpeechSettings.listenStartTimeout,
-          () {
-            listenTimedOut = true;
-            return false;
-          },
+      var failure = await _listener.startListening(
+        localeId: localeId,
+        onDevice: onDevice,
+        listenMode: TasmeeListenMode.confirmation,
+        pauseFor: const Duration(seconds: 8),
+        listenFor: const Duration(seconds: 60),
+      );
+      // مزدوج: فشل الوضع المفضل → جرّب الوضع الآخر مرة واحدة.
+      if (failure != null &&
+          TasmeeSpeech.shouldFallback(
+            mode: TasmeeSpeechMode.auto,
+            triedOnDevice: onDevice,
+            failure: failure,
+            onlineAvailable: online,
+          )) {
+        final secondFailure = await _listener.startListening(
+          localeId: localeId,
+          onDevice: !onDevice,
+          listenMode: TasmeeListenMode.confirmation,
+          pauseFor: const Duration(seconds: 8),
+          listenFor: const Duration(seconds: 60),
         );
-        if (listenTimedOut) {
-          listenFailure = SpeechStartFailure.listenTimeout;
+        if (secondFailure != null) {
+          failure = TasmeeStartFailure.dualModeFailed;
         } else {
-          // listen() عاد دون رمي: لا يعني أن الاستماع بدأ —
-          // المنصة قد ترفض بصمت. انتظر حالة `listening` الفعلية.
-          started = await TasmeeSpeechSettings.waitForListening(
-            isListening: () => _speech.isListening,
-            timeout: const Duration(seconds: 5),
-          );
-          if (!started) {
-            listenFailure = SpeechStartFailure.listenRejected;
-          }
+          failure = null;
+          _listeningOnDevice = !onDevice;
         }
-      } catch (e) {
-        listenFailure = TasmeeSpeechSettings.classifyListenFailure(
-          timedOut: false,
-          threw: true,
-          errorCode: TasmeeSpeechSettings.errorCode(e),
-        );
       }
-      if (!started) {
-        // بدء متأخر محتمل بعد المهلة: ألغِه كي لا يعمل
-        // الميكروفون في الخلفية دون أن يعرف المستخدم.
-        unawaited(_speech.cancel());
-        if (mounted) {
-          setState(() {
-            _errorMessage =
-                '${TasmeeSpeechSettings.describeStartFailure(listenFailure ?? SpeechStartFailure.listenRejected)} أو اكتب نص الآية يدوياً.';
-            _isListening = false;
-          });
-        }
+      if (failure != null && mounted) {
+        final reported = TasmeeSpeech.maybeDualFailure(
+          mode: TasmeeSpeechMode.auto,
+          triedOnDevice: onDevice,
+          failure: failure,
+          onlineAvailable: online,
+        );
+        setState(() {
+          _errorMessage = '${reported.message} أو اكتب نص الآية يدوياً.';
+          _isListening = false;
+        });
       }
     } finally {
       _isStarting = false;
@@ -303,7 +214,7 @@ class _VoiceSearchBottomSheetState extends State<VoiceSearchBottomSheet>
   }
 
   void _stopListening() async {
-    await _speech.stop();
+    await _listener.stop();
     if (mounted) {
       setState(() => _isListening = false);
     }
@@ -389,7 +300,7 @@ class _VoiceSearchBottomSheetState extends State<VoiceSearchBottomSheet>
               child: Column(
                 children: [
                   GestureDetector(
-                    onTap: _isListening ? _stopListening : _startListening,
+                    onTap: _isListening ? _stopListening : _initAndStartListening,
                     child: AnimatedBuilder(
                       animation: _scaleAnimation,
                       builder: (context, child) {
