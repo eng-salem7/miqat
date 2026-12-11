@@ -2,12 +2,12 @@ import 'package:flutter/material.dart';
 
 import '../../../../app/theme/app_theme.dart';
 import '../../data/prayer_learning_data.dart';
-import '../widgets/prayer_figure_3d.dart';
+import '../widgets/prayer_step_card.dart';
 
-/// شاشة «تعلّم الصلاة»: أركان الصلاة وعرض متحرك تفاعلي لخطواتها.
+/// شاشة «تعلّم الصلاة»: أركان الصلاة وخطواتها برسم ثابت هادئ.
 ///
 /// الدرس يعلّم صلاة من ركعتين (مثل الفجر) في 15 خطوة، ويعمل
-/// أوفلاين بالكامل. كل ركن في القائمة يقفز بالعرض المتحرك إلى
+/// أوفلاين بالكامل. كل ركن في القائمة يقفز بالدرس إلى
 /// خطوته مباشرة.
 class PrayerLearningScreen extends StatefulWidget {
   const PrayerLearningScreen({super.key});
@@ -70,7 +70,7 @@ class _PrayerLearningScreenState extends State<PrayerLearningScreen>
         bottom: TabBar(
           controller: _tabController,
           tabs: const [
-            Tab(icon: Icon(Icons.play_circle_outline_rounded), text: 'العرض المتحرك'),
+            Tab(icon: Icon(Icons.list_alt_rounded), text: 'خطوات الصلاة'),
             Tab(icon: Icon(Icons.format_list_numbered_rounded), text: 'الأركان'),
             Tab(icon: Icon(Icons.checklist_rounded), text: 'قبل الصلاة والأخطاء'),
           ],
@@ -104,15 +104,15 @@ class _PrayerLearningScreenState extends State<PrayerLearningScreen>
             border: Border.all(color: goldCol.withValues(alpha: 0.4)),
           ),
           child: const Text(
-            'درس صلاة من ركعتين (مثل صلاة الفجر) في 15 خطوة: شاهد الشخصية '
-            'ثلاثية الأبعاد تتحرك، ودوّرها بإصبعك، واسمع التعليق الصوتي لكل '
-            'خطوة، أو شغّل العرض التلقائي.',
+            'درس صلاة من ركعتين (مثل صلاة الفجر) في 15 خطوة: رسم ثابت '
+            'هادئ لكل خطوة، مع تعليق صوتي يشرحها، أو شغّل العرض التلقائي '
+            'للتنقل بين الخطوات.',
             textAlign: TextAlign.center,
             style: TextStyle(fontWeight: FontWeight.bold),
           ),
         ),
         const SizedBox(height: 12),
-        PrayerFigure3DStage(
+        PrayerStepPlayer(
           key: ValueKey<int>(_stageKey),
           initialStep: _currentStep,
           onStepChanged: (index) {
@@ -130,11 +130,8 @@ class _PrayerLearningScreenState extends State<PrayerLearningScreen>
             border: Border.all(color: goldCol.withValues(alpha: 0.3)),
           ),
           child: const Text(
-            'عن الشخصية: نموذج ثلاثي الأبعاد منخفض التفاصيل مبني داخل '
-            'التطبيق بأسلوب نموذج «Muslim Prayer» للفنان Athari.Ayie على '
-            'Sketchfab (ترخيص CC-BY 4.0). الملف الأصلي للنموذج غير مدمج '
-            'لأن تنزيله من Sketchfab يتطلب إنشاء حساب مجاني ثم تنزيله من '
-            'صفحة النموذج، ولا يوجد رابط تنزيل مباشر عام.',
+            'الدرس هادئ بلا حركة: رسم ثابت لكل خطوة مع تعليق صوتي، '
+            'ويعمل أوفلاين بالكامل.',
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 12, height: 1.6),
           ),
@@ -273,7 +270,7 @@ class _PrayerLearningScreenState extends State<PrayerLearningScreen>
           ),
           child: const Text(
             'أركان الصلاة: أجزاء لا تصح الصلاة بدونها إذا تُركت عمداً أو سهواً. '
-            'اضغط «شاهد الحركة» لأي ركن لترى كيف يؤدى.',
+            'اضغط «شاهد الخطوة» لأي ركن للانتقال إلى خطوته.',
             textAlign: TextAlign.center,
             style: TextStyle(fontWeight: FontWeight.bold),
           ),
@@ -302,7 +299,7 @@ class _PrayerLearningScreenState extends State<PrayerLearningScreen>
               trailing: TextButton.icon(
                 onPressed: () => _jumpToStep(pillar.stepId),
                 icon: const Icon(Icons.play_arrow_rounded),
-                label: const Text('شاهد الحركة'),
+                label: const Text('شاهد الخطوة'),
               ),
             ),
           ),

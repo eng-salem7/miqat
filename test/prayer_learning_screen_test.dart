@@ -31,7 +31,7 @@ void main() {
       await pumpScreen(tester);
 
       expect(stepContent('takbir'), findsOneWidget);
-      expect(find.text('العرض المتحرك'), findsOneWidget);
+      expect(find.text('خطوات الصلاة'), findsOneWidget);
 
       // زر «الخطوة التالية» ينقل إلى وضع اليدين على الصدر.
       await tester.ensureVisible(find.byTooltip('الخطوة التالية'));
@@ -94,9 +94,9 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 200));
       expect(find.text('الطمأنينة في جميع الأركان'), findsOneWidget);
-      expect(find.text('شاهد الحركة'), findsWidgets);
+      expect(find.text('شاهد الخطوة'), findsWidgets);
 
-      // «شاهد الحركة» لأول ركن (القيام) يعيد إلى العرض المتحرك
+      // «شاهد الخطوة» لأول ركن (القيام) يعيد إلى خطوات الصلاة
       // على خطوة تكبيرة الإحرام — نعود أولاً إلى أعلى القائمة
       // لأن التمرير السابق تركها عند آخر الأركان.
       await tester.drag(
@@ -104,8 +104,8 @@ void main() {
         const Offset(0, 5000),
       );
       await tester.pump(const Duration(milliseconds: 300));
-      await tester.ensureVisible(find.text('شاهد الحركة').first);
-      await tester.tap(find.text('شاهد الحركة').first);
+      await tester.ensureVisible(find.text('شاهد الخطوة').first);
+      await tester.tap(find.text('شاهد الخطوة').first);
       // عدة نبضات: العودة إلى التبويب الأول حركة من مرحلتين
       // (المتحكم ثم PageView) مثل التبديل السابق.
       await tester.pump(const Duration(milliseconds: 400));
@@ -114,22 +114,24 @@ void main() {
       expect(stepContent('takbir'), findsOneWidget);
     });
 
-    testWidgets('السرعات والمناظير قابلة للتبديل', (tester) async {
+    testWidgets('السرعات قابلة للتبديل ولا توجد شخصية ثلاثية الأبعاد',
+        (tester) async {
       await pumpScreen(tester);
 
       await tester.ensureVisible(find.text('2.0×'));
       await tester.tap(find.text('2.0×'));
       await tester.pump(const Duration(milliseconds: 200));
-      await tester.ensureVisible(find.text('علوية'));
-      await tester.tap(find.text('علوية'));
+      // لا توجد أي إشارة للشخصية ثلاثية الأبعاد أو للمناظير.
+      expect(find.text('شخصية 3D'), findsNothing);
+      expect(find.textContaining('ثلاثية الأبعاد'), findsNothing);
+      expect(find.text('علوية'), findsNothing);
+      expect(find.text('المنظر:'), findsNothing);
+      // وأبرز الأعضاء السبعة ما زال يظهر كشارات في خطوة السجود.
+      await tester.ensureVisible(find.text('السجود'));
+      await tester.tap(find.text('السجود'));
       await tester.pump(const Duration(milliseconds: 200));
-      // المنظر العلوي يعرض الأعضاء السبعة في السجود.
-      expect(
-        find.text(
-          'الأعضاء السبعة في السجود: الجبهة والأنف، الكفان، الركبتان، أطراف القدمين',
-        ),
-        findsOneWidget,
-      );
+      expect(find.text('الجبهة والأنف'), findsOneWidget);
+      expect(find.text('أطراف القدمين'), findsOneWidget);
     });
   });
 }
