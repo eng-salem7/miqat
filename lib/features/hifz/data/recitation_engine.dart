@@ -247,6 +247,9 @@ class RecitationEngine {
       for (var i = 0; i < words.length; i++) {
         final raw = words[i].trim();
         if (raw.isEmpty) continue;
+        // علامات الوقف المنفصلة (ۛ ۖ...) ليست كلمات منطوقة:
+        // تطبيعها فارغ، فلا تُحسب كلمة متوقعة أبداً.
+        if (ArabicNormalizer.normalize(raw).isEmpty) continue;
         tokens.add(RecitationToken(
           ayah: ayah,
           wordIndexInAyah: i,
@@ -258,12 +261,74 @@ class RecitationEngine {
     return tokens;
   }
 
-  /// يطبّع نصاً منطوقاً كاملاً إلى كلمات مقارنة.
+  /// أسماء الحروف كما ينطقها القارئ ويسمعها التعرف الصوتي:
+  /// الحروف المقطعة تُقرأ بأسمائها (الم = ألف لام ميم،
+  /// حم = حا ميم، يس = يا سين، كهيعص = كاف ها يا عين صاد)،
+  /// فلا يخرج من التعرف «الم» بل «ألف لام ميم». هذه الخريطة
+  /// تعيد اسم كل حرف إلى حرفه لدمجها ومقارنتها بالنص.
+  static const Map<String, String> letterNames = {
+    'الف': 'ا', 'لام': 'ل', 'ميم': 'م', 'حا': 'ح', 'حاء': 'ح',
+    'يا': 'ي', 'ياء': 'ي', 'سين': 'س', 'طا': 'ط', 'طاء': 'ط',
+    'ها': 'ه', 'هاء': 'ه', 'كاف': 'ك', 'عين': 'ع', 'صاد': 'ص',
+    'قاف': 'ق', 'نون': 'ن', 'را': 'ر', 'راء': 'ر', 'با': 'ب',
+    'باء': 'ب', 'تا': 'ت', 'تاء': 'ت', 'ثا': 'ث', 'ثاء': 'ث',
+    'جيم': 'ج', 'خا': 'خ', 'خاء': 'خ', 'دال': 'د', 'ذال': 'ذ',
+    'زاي': 'ز', 'شين': 'ش', 'ضاد': 'ض', 'ظا': 'ظ', 'ظاء': 'ظ',
+    'غين': 'غ', 'فا': 'ف', 'فاء': 'ف', 'واو': 'و',
+  };
+
+  /// صور ملتصقة يخرجها التعرف أحياناً للحروف المقطعة ككلمة
+  /// واحدة ممدودة (حاميم، ياسين، طاها...) تُعاد إلى رسمها.
+  static const Map<String, String> joinedMuqattaat = {
+    'حاميم': 'حم', 'ياسين': 'يس', 'طاها': 'طه', 'طاسين': 'طس',
+    'الفلامميم': 'الم', 'الفلامرا': 'الر', 'الفلامراء': 'الر',
+    'الفلامميمصاد': 'المص', 'الفلامميمرا': 'المر',
+    'كافهاياعينصاد': 'كهيعص', 'عينسينقاف': 'عسق',
+    'طاسينميم': 'طسم',
+  };
+
+  /// يدمج تتابع أسماء الحروف المنطوقة في كلمة حروف واحدة:
+  /// «الف لام ميم» -> «الم»، «حا ميم» -> «حم»،
+  /// «كاف ها يا عين صاد» -> «كهيعص». يُدمج التتابع من اسمين
+  /// فأكثر فقط، فلا تتأثر كلمة مفردة مثل «يا» في «يا أيها».
+  static List<String> collapseLetterNames(List<String> words) {
+    final out = <String>[];
+    var i = 0;
+    while (i < words.length) {
+      final joined = joinedMuqattaat[words[i]];
+      if (joined != null) {
+        out.add(joined);
+        i++;
+        continue;
+      }
+      if (letterNames.containsKey(words[i])) {
+        var j = i;
+        final letters = StringBuffer();
+        while (j < words.length && letterNames.containsKey(words[j])) {
+          letters.write(letterNames[words[j]]);
+          j++;
+        }
+        if (j - i >= 2) {
+          out.add(letters.toString());
+          i = j;
+          continue;
+        }
+      }
+      out.add(words[i]);
+      i++;
+    }
+    return out;
+  }
+
+  /// يطبّع نصاً منطوقاً كاملاً إلى كلمات مقارنة، مع دمج
+  /// أسماء الحروف المقطعة (ألف لام ميم -> الم).
   static List<String> normalizeSpoken(String recognizedText) {
-    return ArabicNormalizer.normalize(recognizedText)
-        .split(RegExp(r'\s+'))
-        .where((w) => w.isNotEmpty)
-        .toList();
+    return collapseLetterNames(
+      ArabicNormalizer.normalize(recognizedText)
+          .split(RegExp(r'\s+'))
+          .where((w) => w.isNotEmpty)
+          .toList(),
+    );
   }
 
   /// متابعة كلمة واحدة — `matchNextWord` من تصميم التسميع
@@ -409,7 +474,55 @@ class RecitationEngine {
       return true;
     }
 
+    // الحروف المقطعة المفردة بأسمائها: قاف = ق، صاد = ص،
+    // نون = ن، والصورة الملتصقة الممدودة (حاميم = حم).
+    if (joinedMuqattaat[spoken] == expected) return true;
+    if (expected.length == 1 && letterNames[spoken] == expected) {
+      return true;
+    }
+
+    // هيكل صوتي بلا مدود: التعرف الصوتي لا يتبع المدود
+    // بدقة (يكتب المد أو يحذفه) ويخلط الحروف المتقاربة
+    // مخرجاً (ص/س، ذ/ز، ظ/ز، ض/د، ط/ت، ق/ك، ح/ه، غ/خ،
+    // ث/س). إن تساوى هيكلا الكلمتين بعد حذف حروف المد
+    // (ا/و/ي) وتوحيد المتقاربات، فهي الكلمة نفسها سمعها
+    // التعرف بصورة أخرى — لا كلمة مختلفة (الظالمين لا
+    // تطابق العالمين بهذا الهيكل).
+    final spokenSkeleton = _phoneticSkeleton(spoken);
+    final expectedSkeleton = _phoneticSkeleton(expected);
+    if (spokenSkeleton.length >= 3 &&
+        spokenSkeleton == expectedSkeleton &&
+        (spoken.length - expected.length).abs() <= 2) {
+      return true;
+    }
+
     return false;
+  }
+
+  /// هيكل الكلمة الصوتي: حذف حروف المد وتوحيد الحروف
+  /// المتقاربة مخرجاً التي يخلطها التعرف الصوتي عادةً.
+  static String _phoneticSkeleton(String word) {
+    const confusable = {
+      'ص': 'س', 'ث': 'س', 'ذ': 'ز', 'ظ': 'ز', 'ض': 'د',
+      'ط': 'ت', 'ق': 'ك', 'ح': 'ه', 'غ': 'خ',
+    };
+    final buffer = StringBuffer();
+    for (final rune in word.runes) {
+      final ch = String.fromCharCode(rune);
+      if (ch == 'ا' || ch == 'و' || ch == 'ي') continue;
+      buffer.write(confusable[ch] ?? ch);
+    }
+    return buffer.toString();
+  }
+
+  /// مساواة صارمة للكلمات الملتصقة/المفصولة: تطابق تام أو
+  /// هيكل صوتي متساوٍ مع تقارب الطول — لا احتواء متساهل،
+  /// وإلا ابتلع «بسم+الله» كلمة «بسم» وحدها.
+  static bool _joinedEquals(String a, String b) {
+    if (a == b) return true;
+    if ((a.length - b.length).abs() > 2) return false;
+    final skeletonA = _phoneticSkeleton(a);
+    return skeletonA.length >= 3 && skeletonA == _phoneticSkeleton(b);
   }
 
   /// يحاذي دفعة كلمات منطوقة مع الكلمات المتوقعة ابتداءً من [startIndex].
@@ -438,6 +551,42 @@ class RecitationEngine {
 
     while (cursor < tokens.length && spokenIndex < spokenWords.length) {
       final spoken = spokenWords[spokenIndex];
+
+      // تكرار الكلمة السابقة (إعادة بعد توقف/استئناف الاستماع
+      // أو إعادة القارئ آخر كلمة): تُتجاوز دون خطأ.
+      if (cursor > 0 &&
+          wordsMatch(spoken, tokens[cursor - 1].normalizedWord) &&
+          !wordsMatch(spoken, tokens[cursor].normalizedWord)) {
+        spokenIndex++;
+        continue;
+      }
+
+      // كلمة منطوقة واحدة ملتصقة من كلمتين متوقعتين
+      // (التعرف يلصق أحياناً: «بسم الله» -> «بسملله» بصور
+      // مختلفة) أو كلمتان منطوقتان لكلمة متوقعة واحدة
+      // (يفصل التعرف الكلمة: «الرح من»).
+      if (cursor + 1 < tokens.length &&
+          _joinedEquals(
+            spoken,
+            tokens[cursor].normalizedWord +
+                tokens[cursor + 1].normalizedWord,
+          )) {
+        results.add(_correct(tokens[cursor]));
+        results.add(_correct(tokens[cursor + 1]));
+        cursor += 2;
+        spokenIndex++;
+        continue;
+      }
+      if (spokenIndex + 1 < spokenWords.length &&
+          _joinedEquals(
+            spoken + spokenWords[spokenIndex + 1],
+            tokens[cursor].normalizedWord,
+          )) {
+        results.add(_correct(tokens[cursor]));
+        cursor++;
+        spokenIndex += 2;
+        continue;
+      }
 
       var matchOffset = -1;
       final windowEnd = (cursor + lookaheadWindow).clamp(0, tokens.length);
@@ -519,6 +668,14 @@ class RecitationEngine {
         matched++;
         cursor++;
         complete = true;
+      } else if (i == spokenWords.length - 1 &&
+          expected.length >= 2 &&
+          letterNames[spoken] != null &&
+          expected.startsWith(letterNames[spoken]!)) {
+        // أول اسم حرف من الحروف المقطعة (قال «ألف» ولم يكمل
+        // «لام ميم» بعد): سُمعت الكلمة جزئياً.
+        matched++;
+        complete = false;
       } else if (i == spokenWords.length - 1 &&
           expected.startsWith(spoken) &&
           spoken.length >= 2) {

@@ -263,9 +263,11 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
       final failure = await _reciteListener.startListening(
         localeId: localeId,
         onDevice: !online,
-        listenMode: TasmeeListenMode.confirmation,
-        pauseFor: const Duration(seconds: 6),
-        listenFor: const Duration(minutes: 3),
+        // إملاء متصل بمهلة صمت طويلة: يستمع حتى يوقفه
+        // المستخدم بنفسه، لا عند أول وقفة.
+        listenMode: TasmeeListenMode.dictation,
+        pauseFor: const Duration(seconds: 30),
+        listenFor: const Duration(hours: 1),
       );
       if (!mounted) return;
       if (failure != null) {

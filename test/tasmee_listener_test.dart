@@ -244,21 +244,44 @@ void main() {
       expect(listener.state, TasmeeListenerState.listening);
     });
 
-    test('three consecutive real errors stop and report', () async {
+    test('continuous listening never stops itself on repeated errors',
+        () async {
+      // طلب المستخدم 2026-12-12: يستمع إلى أن يوقفه هو بنفسه.
       final fake = FakeRecognizer();
       final listener = _listener(fake);
       addTearDown(listener.dispose);
 
       await listener.startListening(localeId: 'ar-SA', onDevice: true);
-      fake.emitError('error_network');
-      fake.emitError('error_network');
-      expect(listener.state, isNot(TasmeeListenerState.error));
-      fake.emitError('error_network');
+      for (var i = 0; i < 5; i++) {
+        fake.emitError('error_network');
+      }
       await Future.delayed(const Duration(milliseconds: 100));
-      expect(listener.state, TasmeeListenerState.error);
-      expect(listener.lastFailure, isNotNull);
-      expect(listener.lastErrorMessage, isNotEmpty);
+      expect(listener.state, isNot(TasmeeListenerState.error));
+      expect(listener.isActive, isTrue);
+      // يُعاد التشغيل تلقائياً ويعود للاستماع.
+      await Future.delayed(const Duration(seconds: 2));
+      expect(listener.state, TasmeeListenerState.listening);
+      expect(listener.isActive, isTrue);
+      // الإيقاف اليدوي وحده ينهيه.
+      await listener.stop();
       expect(listener.isActive, isFalse);
+      expect(listener.state, TasmeeListenerState.idle);
+    });
+
+    test('watchdog restarts silent death without status or error',
+        () async {
+      final fake = FakeRecognizer();
+      final listener = _listener(fake);
+      addTearDown(listener.dispose);
+
+      await listener.startListening(localeId: 'ar-SA', onDevice: true);
+      final callsBefore = fake.listenCallCount;
+      // موت صامت: المنصة لا تستمع ولا ترسل حالة ولا خطأ.
+      fake.emitStatus('done');
+      await Future.delayed(const Duration(seconds: 3));
+      expect(fake.listenCallCount, greaterThan(callsBefore));
+      expect(listener.state, TasmeeListenerState.listening);
+      expect(listener.isActive, isTrue);
     });
 
     test('results and sound levels stream live', () async {

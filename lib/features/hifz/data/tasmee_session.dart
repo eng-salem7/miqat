@@ -651,26 +651,22 @@ class TasmeeSessionController extends ChangeNotifier {
       if (spoken.isEmpty) return;
     }
 
-    // مطابقة القرآن كلمة بكلمة (Quran Text Matching): كل كلمة
-    // منطوقة تُمرَّر عبر matchNextWord — تطابق فتتقدم المؤشر
-    // (currentWordIndex + 1)، ومتخطاة أو مبدّلة فتُسجَّل مع
-    // مسافة ليفنشتاين التشخيصية في النتيجة.
-    final stepResults = <RecitationWordResult>[];
-    var cursor = _currentIndex;
-    var extraSpoken = 0;
-    for (var i = 0; i < spoken.length; i++) {
-      if (cursor >= _tokens.length) {
-        extraSpoken = spoken.length - i;
-        break;
-      }
-      final step = RecitationEngine.matchNextWord(
-        tokens: _tokens,
-        currentWordIndex: cursor,
-        spokenWords: [spoken[i]],
-      );
-      stepResults.addAll(step.results);
-      cursor = step.nextIndex;
-    }
+    // مطابقة القرآن كلمة بكلمة (Quran Text Matching) عبر
+    // محاذاة الدفعة كاملة: تطابق فتتقدم المؤشر، ومتخطاة أو
+    // مبدّلة فتُسجَّل مع مسافة ليفنشتاين التشخيصية. المحاذاة
+    // الكاملة (لا كلمة كلمة) تلتقط أيضاً ما يلصقه التعرف أو
+    // يفصله من الكلمات، وتتجاوز تكرار آخر كلمة بعد استئناف
+    // الاستماع، والحروف المقطعة مدموجة أصلاً في normalizeSpoken
+    // (ألف لام ميم -> الم).
+    final alignment = RecitationEngine.align(
+      tokens: _tokens,
+      startIndex: _currentIndex,
+      spokenWords: spoken,
+      confidence: confidence,
+    );
+    final stepResults = alignment.results;
+    final cursor = alignment.nextIndex;
+    final extraSpoken = alignment.extraSpokenWords.length;
     if (stepResults.isEmpty && extraSpoken == 0) {
       return;
     }

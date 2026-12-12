@@ -211,12 +211,13 @@ class TasmeeListenResult {
 ///    انتظار، ويُثبت البدء بوصول حالة `listening` أو بفحص
 ///    `isListening` خلال مهلة 8 ثوانٍ. إن لم تصل الحالة يُلغى
 ///    البدء ويُبلَّغ السبب.
-/// 3. توقف الاستماع (صمت/انتهاء) يُعاد تلقائياً ما دامت الجلسة
-///    نشطة، لكن الفشل المتكرر (3 مرات متتالية دون أي نتيجة)
-///    يوقف إعادة التشغيل وينتقل إلى حالة `error` مع رسالة
-///    واضحة وزر «أعد المحاولة» — والمتصل (جلسة التسميع أو
-///    صفحة المصحف) يحوّل الجلسة عندها فوراً إلى نمط مسبار
-///    التفاعلي دون توقف، لا إلى شاشة خطأ.
+/// 3. توقف الاستماع (صمت/انتهاء/خطأ) يُعاد تلقائياً ما دامت
+///    الجلسة نشطة، بلا حد لعدد مرات الفشل: الاستماع يستمر
+///    حتى يوقفه المستخدم بنفسه (زر الإيقاف) — طلب صريح
+///    2026-12-12. فشل البدء الأول وحده يُبلَّغ للمتصل
+///    (فيحوّل الجلسة إلى مسبار)؛ أما بعد بدء ناجح فلا
+///    إيقاف تلقائي أبداً، بل إعادة تشغيل بتراجع تدريجي
+///    وحارس دوري يلتقط موت الاستماع الصامت.
 /// 4. مستوى الصوت يُبث حياً: الواجهة تعرض عدّاد ميكروفون،
 ///    فيرى المستخدم فوراً أن الميكروفون يلتقط صوته.
 class TasmeeListener {
@@ -235,7 +236,9 @@ class TasmeeListener {
   /// واحدة فقط (بحث صوتي)؟
   final bool continuous;
 
-  /// عدد مرات الفشل المتتالي قبل إيقاف إعادة التشغيل.
+  /// عدد مرات الفشل المتتالي قبل إيقاف إعادة التشغيل في
+  /// الاستماع لمرة واحدة فقط؛ الاستماع المستمر (التسميع)
+  /// لا يتوقف تلقائياً أبداً حتى يوقفه المستخدم.
   static const int maxConsecutiveFailures = 3;
 
   final _stateController = StreamController<TasmeeListenerState>.broadcast();
@@ -266,9 +269,13 @@ class TasmeeListener {
   bool _initializing = false;
   int _consecutiveFailures = 0;
   Timer? _restartTimer;
+  Timer? _watchdogTimer;
   bool _disposed = false;
   String? _localeId;
   bool _onDevice = true;
+  TasmeeListenMode _listenMode = TasmeeListenMode.dictation;
+  Duration _pauseFor = const Duration(seconds: 30);
+  Duration _listenFor = const Duration(hours: 1);
 
   /// هل وصلت حالة `listening` ولو لحظة أثناء محاولة البدء الحالية؟
   /// المنصة ترسلها فوراً ثم قد يتبعها خطأ سريع (مثلاً غياب حزمة
@@ -374,13 +381,18 @@ class TasmeeListener {
     required String localeId,
     required bool onDevice,
     TasmeeListenMode listenMode = TasmeeListenMode.dictation,
-    Duration pauseFor = const Duration(seconds: 8),
+    // مهلة صمت طويلة: لا ينتهي الاستماع عند وقفة قصيرة بين
+    // الآيات؛ وحتى إن انتهى من المنصة يُعاد فوراً تلقائياً.
+    Duration pauseFor = const Duration(seconds: 30),
     Duration listenFor = const Duration(hours: 1),
   }) async {
     if (_disposed) return TasmeeStartFailure.listenRejected;
     if (_active && _recognizer.isListening) return null;
     _localeId = localeId;
     _onDevice = onDevice;
+    _listenMode = listenMode;
+    _pauseFor = pauseFor;
+    _listenFor = listenFor;
     _active = true;
     _consecutiveFailures = 0;
     lastFailure = null;
@@ -463,6 +475,7 @@ class TasmeeListener {
     if (started) {
       _consecutiveFailures = 0;
       _setState(TasmeeListenerState.listening);
+      _startWatchdog();
       return null;
     }
     // خطأ منصة أثناء البدء (مثلاً غياب الحزمة العربية دون نت):
@@ -507,6 +520,7 @@ class TasmeeListener {
     lastFailure = failure;
     _active = false;
     _restartTimer?.cancel();
+    _watchdogTimer?.cancel();
     _setState(TasmeeListenerState.error);
     return failure;
   }
@@ -546,17 +560,28 @@ class TasmeeListener {
       if (continuous) _scheduleRestart();
       return;
     }
-    // خطأ حقيقي: احتسبه؛ عند 3 متتالية توقف وأبلغ.
+    // خطأ حقيقي أثناء جلسة مستمرة: الاستماع لا يتوقف
+    // تلقائياً مهما تكرر الخطأ — يُعاد التشغيل بتراجع
+    // تدريجي حتى ينجح أو يوقفه المستخدم بنفسه.
     _consecutiveFailures++;
+    if (continuous) {
+      _scheduleRestart(
+        delay: Duration(
+          milliseconds: 300 * _consecutiveFailures.clamp(1, 10),
+        ),
+      );
+      return;
+    }
     if (_consecutiveFailures >= maxConsecutiveFailures) {
       lastFailure = TasmeeSpeech.classifyStartError(code);
       _active = false;
       _restartTimer?.cancel();
+      _watchdogTimer?.cancel();
       unawaited(_recognizer.stop().catchError((_) {}));
       _setState(TasmeeListenerState.error);
       return;
     }
-    if (continuous) _scheduleRestart();
+    _scheduleRestart();
   }
 
   void _onResult(String text, double? confidence, bool isFinal) {
@@ -587,18 +612,40 @@ class TasmeeListener {
       final failure = await _attemptStart(
         localeId: _localeId ?? 'ar-SA',
         onDevice: _onDevice,
-        listenMode: TasmeeListenMode.dictation,
-        pauseFor: const Duration(seconds: 8),
-        listenFor: const Duration(hours: 1),
+        listenMode: _listenMode,
+        pauseFor: _pauseFor,
+        listenFor: _listenFor,
       );
-      // _attemptStart أعاد فشلاً: احتسبه، وعند 3 متتالية
-      // أوقف إعادة التشغيل وأبلغ (داخل _fail).
+      // _attemptStart أعاد فشلاً أثناء جلسة مستمرة بدأت
+      // بنجاح: لا إيقاف تلقائياً — أعد المحاولة بتراجع
+      // تدريجي (حتى 3 ثوانٍ) حتى تنجح أو يوقفها المستخدم.
       if (failure != null) {
         _consecutiveFailures++;
-        if (_consecutiveFailures < maxConsecutiveFailures) {
-          _active = true;
-          _scheduleRestart(delay: const Duration(milliseconds: 800));
-        }
+        _active = true;
+        _scheduleRestart(
+          delay: Duration(
+            milliseconds: 300 * _consecutiveFailures.clamp(1, 10),
+          ),
+        );
+      } else {
+        _startWatchdog();
+      }
+    });
+  }
+
+  /// حارس الاستماع المستمر: كل ثانيتين، إن كانت الجلسة
+  /// نشطة والحالة «يستمع» لكن المنصة لا تستمع فعلاً (موت
+  /// صامت بلا حالة ولا خطأ — يحدث على بعض الأجهزة بعد
+  /// صمت طويل)، أعد بدء الاستماع فوراً. الإيقاف اليدوي
+  /// وحده ينهي الجلسة.
+  void _startWatchdog() {
+    if (!continuous || _disposed) return;
+    _watchdogTimer?.cancel();
+    _watchdogTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+      if (!_active || !continuous || _disposed) return;
+      if (_state == TasmeeListenerState.listening &&
+          !_recognizer.isListening) {
+        _scheduleRestart();
       }
     });
   }
@@ -607,6 +654,7 @@ class TasmeeListener {
   Future<void> stop() async {
     _active = false;
     _restartTimer?.cancel();
+    _watchdogTimer?.cancel();
     try {
       await _recognizer.stop();
     } catch (_) {}
@@ -617,6 +665,7 @@ class TasmeeListener {
   Future<void> cancel() async {
     _active = false;
     _restartTimer?.cancel();
+    _watchdogTimer?.cancel();
     try {
       await _recognizer.cancel();
     } catch (_) {}
@@ -627,6 +676,7 @@ class TasmeeListener {
     _disposed = true;
     _active = false;
     _restartTimer?.cancel();
+    _watchdogTimer?.cancel();
     _stateController.close();
     _resultsController.close();
     _soundLevelController.close();

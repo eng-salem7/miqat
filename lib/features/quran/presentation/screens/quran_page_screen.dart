@@ -266,6 +266,8 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
       for (int i = 0; i < words.length; i++) {
         final w = words[i].trim();
         if (w.isEmpty) continue;
+        // علامات الوقف المنفصلة ليست كلمات منطوقة.
+        if (ArabicNormalizer.normalize(w).isEmpty) continue;
         _currentPageTokens.add(
           RecitationWordToken(
             globalIndex: globalIdx++,
@@ -375,7 +377,12 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
     final failure = await _listener.startListening(
       localeId: localeToUse,
       onDevice: !online,
-      listenMode: TasmeeListenMode.confirmation,
+      // إملاء متصل بمهلة صمت طويلة: الاستماع يستمر حتى
+      // يوقفه المستخدم بنفسه بزر الإيقاف، ولا ينتهي عند
+      // وقفة بين الآيات (وإن أنهته المنصة يُعاد تلقائياً).
+      listenMode: TasmeeListenMode.dictation,
+      pauseFor: const Duration(seconds: 30),
+      listenFor: const Duration(hours: 1),
     );
     if (failure != null) {
       _switchToMasbarNow(pageAyahs, failure);
@@ -462,9 +469,9 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
         _currentWordIndex >= _currentPageTokens.length)
       return;
 
-    var normalizedSpoken = ArabicNormalizer.normalize(
-      recognizedText,
-    ).split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+    // normalizeSpoken يدمج أسماء الحروف المقطعة كما تُقرأ
+    // (ألف لام ميم -> الم، حا ميم -> حم) قبل المطابقة.
+    var normalizedSpoken = RecitationEngine.normalizeSpoken(recognizedText);
     if (normalizedSpoken.isEmpty) return;
 
     // البسملة المنطوقة في بداية سورة ليست من الآية 1 ولا تُحسب
@@ -632,7 +639,9 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
   }
 
   bool _wordsMatch(String spoken, String normWord) {
-    if (spoken == normWord) return true;
+    // محرك التسميع الموحّد أولاً: الحروف المقطعة بأسمائها،
+    // والهيكل الصوتي بلا مدود مع توحيد الحروف المتقاربة.
+    if (RecitationEngine.wordsMatch(spoken, normWord)) return true;
     if (spoken.isEmpty || normWord.isEmpty) return false;
 
     if (spoken.length >= 3 && normWord.length >= 3) {
