@@ -101,10 +101,13 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
 
   // Interactive Recitation Mode (وضع التسميع وسجل أخطائي بالتتابع)
   bool _isRecitationMode = false;
-  int _currentWordIndex = 0; // Pointer to current active target word (0 <= _currentWordIndex <= _currentPageTokens.length)
-  int? _hintedWordIndex;     // Index of hinted word (reveals first letter)
-  final Set<int> _mistakeWordIndices = {}; // Indices flagged as mistakes / struggled
-  final Set<String> _mistakeWordKeys = {};  // For quick lookup '${ayah.number}_$wordIndexInAyah'
+  int _currentWordIndex =
+      0; // Pointer to current active target word (0 <= _currentWordIndex <= _currentPageTokens.length)
+  int? _hintedWordIndex; // Index of hinted word (reveals first letter)
+  final Set<int> _mistakeWordIndices =
+      {}; // Indices flagged as mistakes / struggled
+  final Set<String> _mistakeWordKeys =
+      {}; // For quick lookup '${ayah.number}_$wordIndexInAyah'
   List<RecitationWordToken> _currentPageTokens = [];
   int _tokensPage = -1;
 
@@ -118,9 +121,11 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
   // TasmeeListener المشترك: آلة حالات واحدة لكل مسارات التسميع.
   late final TasmeeListener _listener;
   bool _isSpeechListening = false;
-  // وضع التعرف المحفوظ (من شاشة التسميع) — يُحمل في initState.
-  TasmeeSpeechMode _speechMode = TasmeeSpeechMode.auto;
-  bool _continuousVoiceActive = false; // Remains true until user manually taps "إيقاف"
+  // وضع زر التسميع الحالي: «أوف لاين» هو الأساسي والافتراضي،
+  // و«أون لاين» زر آخر مستقل. لا انتقال تلقائياً بينهما.
+  TasmeeSpeechMode _speechMode = TasmeeSpeechMode.offlineOnly;
+  bool _continuousVoiceActive =
+      false; // Remains true until user manually taps "إيقاف"
   /// الوضع المستخدم في الاستماع الحالي (true دون نت، false
   /// أونلاين) — يُعرض للمستخدم أثناء التسميع.
   bool? _listeningOnDevice;
@@ -165,7 +170,9 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
             return;
           }
           if (_listener.state != TasmeeListenerState.error) return;
-          final pageAyahs = ref.read(quranDataProvider).valueOrNull?.pages[_currentPage] ?? const <Ayah>[];
+          final pageAyahs =
+              ref.read(quranDataProvider).valueOrNull?.pages[_currentPage] ??
+              const <Ayah>[];
           _switchToMasbarNow(pageAyahs, failure);
         });
       }
@@ -174,43 +181,61 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
       if (!mounted || !_continuousVoiceActive) return;
       final pageAyahs =
           ref.read(quranDataProvider).valueOrNull?.pages[_currentPage] ??
-              const <Ayah>[];
+          const <Ayah>[];
       _lastSpokenWords = result.text;
       _processSpeechRecitation(result.text, pageAyahs);
     });
   }
 
-  Future<void> _toggleVoiceRecitation(List<Ayah> pageAyahs) async {
+  Future<void> _toggleVoiceRecitation(
+    List<Ayah> pageAyahs, {
+    TasmeeSpeechMode? mode,
+  }) async {
+    final requestedMode = (mode ?? _speechMode).explicitTasmeeMode;
     if (_continuousVoiceActive) {
-      // Manual closing when user taps "إيقاف"
+      if (requestedMode == _speechMode) {
+        // ضغط الزر النشط نفسه يوقف الصوت فقط، وتبقى جلسة
+        // التسميع وتقدمها كما هما.
+        _continuousVoiceActive = false;
+        await _listener.stop();
+        if (mounted) {
+          setState(() {
+            _isSpeechListening = false;
+            _listeningOnDevice = null;
+            _lastSpokenWords = '';
+            _activeMistakeAlert = null;
+          });
+          ScaffoldMessenger.of(context).hideCurrentSnackBar();
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('تم إيقاف التسميع الصوتي يدوياً.'),
+              duration: Duration(seconds: 2),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        }
+        return;
+      }
+      // ضغط الزر الآخر يبدّل إليه صراحةً مع بقاء التقدم.
       _continuousVoiceActive = false;
       await _listener.stop();
       if (mounted) {
         setState(() {
           _isSpeechListening = false;
           _listeningOnDevice = null;
-          _lastSpokenWords = '';
-          _activeMistakeAlert = null;
         });
-        ScaffoldMessenger.of(context).hideCurrentSnackBar();
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('تم إيقاف التسميع الصوتي يدوياً.'),
-            duration: Duration(seconds: 2),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
       }
-      return;
     }
 
-    // 1. Explicitly request microphone permission
+    // إذن الميكروفون صراحةً قبل أي وضع.
     final micStatus = await Permission.microphone.request();
     if (micStatus.isDenied || micStatus.isPermanentlyDenied) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: const Text('يرجى منح إذن الميكروفون لتمكين ميزة التسميع الصوتي.'),
+            content: const Text(
+              'يرجى منح إذن الميكروفون لتمكين ميزة التسميع الصوتي.',
+            ),
             backgroundColor: const Color(0xFFD32F2F),
             behavior: SnackBarBehavior.floating,
             action: SnackBarAction(
@@ -224,9 +249,12 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
       return;
     }
 
+    _speechMode = requestedMode;
+    unawaited(TasmeeSpeech.saveMode(requestedMode));
     _continuousVoiceActive = true;
     _listeningOnDevice = null;
-    await _startListeningSession(pageAyahs);
+    if (mounted) setState(() {});
+    await _startListeningSession(pageAyahs, requestedMode);
   }
 
   void _ensurePageTokens(List<Ayah> pageAyahs) {
@@ -276,10 +304,14 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
       }
     });
 
-    if (_currentWordIndex >= _currentPageTokens.length && _currentPageTokens.isNotEmpty && mounted) {
+    if (_currentWordIndex >= _currentPageTokens.length &&
+        _currentPageTokens.isNotEmpty &&
+        mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('ما شاء الله تبارك الله! أتممت تسميع هذه الصفحة بنجاح 🎉'),
+          content: Text(
+            'ما شاء الله تبارك الله! أتممت تسميع هذه الصفحة بنجاح 🎉',
+          ),
           backgroundColor: Color(0xFF0B3D2E),
           behavior: SnackBarBehavior.floating,
           duration: Duration(seconds: 4),
@@ -288,77 +320,82 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
     }
   }
 
-  Future<void> _startListeningSession(List<Ayah> pageAyahs) async {
+  Future<void> _startListeningSession(
+    List<Ayah> pageAyahs,
+    TasmeeSpeechMode mode,
+  ) async {
     if (!_continuousVoiceActive || !mounted || !_isRecitationMode) return;
     _ensurePageTokens(pageAyahs);
-    // أظهر حالة «جارٍ البدء…» على الزر فوراً؛ حالة مؤقتة تنتهي
-    // حتماً بمهلة، فلا يبقى الزر عالقاً أبداً.
     if (mounted) setState(() {});
 
-    // 1ب) الفحص الأولي للاستماع المحلي (تهيئة + لغة عربية):
-    // إن تعذّر ينتقل التسميع فوراً إلى مسبار دون طلب إنترنت.
-    final offlineCheck = await _listener.checkOnDeviceSupport();
-    if (offlineCheck != null) {
-      _switchToMasbarNow(pageAyahs, offlineCheck);
-      return;
+    final online = mode.isOnline;
+    final String localeToUse;
+    if (online) {
+      // زر «أون لاين» مستقل: إنترنت فقط، دون اشتراط الحزمة
+      // العربية أو دعم الاستماع المحلي.
+      if (!await _hasInternetSafe()) {
+        _switchToMasbarNow(pageAyahs, TasmeeStartFailure.noInternet);
+        return;
+      }
+      if (!_continuousVoiceActive || !mounted) return;
+      final initFailure = await _listener.ensureInitialized();
+      if (initFailure != null) {
+        _switchToMasbarNow(pageAyahs, initFailure);
+        return;
+      }
+      if (!_continuousVoiceActive || !mounted) return;
+      final locales = await _listener.availableLocales();
+      localeToUse =
+          TasmeeSpeech.pickArabicLocale(locales.map((l) => l.localeId)) ??
+          'ar-SA';
+    } else {
+      // زر «أوف لاين» الأساسي: استماع محلي فقط، دون فحص
+      // إنترنت ودون أي انتقال أونلاين تلقائي.
+      final offlineCheck = await _listener.checkOnDeviceSupport();
+      if (offlineCheck != null) {
+        _switchToMasbarNow(pageAyahs, offlineCheck);
+        return;
+      }
+      if (!_continuousVoiceActive || !mounted) return;
+      final locales = await _listener.availableLocales();
+      final arabicLocale = TasmeeSpeech.pickArabicLocale(
+        locales.map((l) => l.localeId),
+      );
+      if (arabicLocale == null) {
+        _switchToMasbarNow(pageAyahs, TasmeeStartFailure.noArabicLocale);
+        return;
+      }
+      localeToUse = arabicLocale;
     }
     if (!_continuousVoiceActive || !mounted) return;
 
-    // 2) اللغات: عربية فعلاً من المتاح على الجهاز (ar_SA أولاً).
-    // إن لم توجد عربية أصلاً فلا نبدأ استماعاً سيفشل، بل
-    // ننتقل إلى مسبار فوراً دون طلب إنترنت ودون محاولة
-    // أونلاين تلقائية؛ الأونلاين خيار لاحق صريح.
-    final locales = await _listener.availableLocales();
-    final localeToUse = TasmeeSpeech.pickArabicLocale(
-      locales.map((l) => l.localeId),
-    );
-    if (localeToUse == null) {
-      _switchToMasbarNow(pageAyahs, TasmeeStartFailure.noArabicLocale);
-      return;
-    }
-    if (!_continuousVoiceActive || !mounted) return;
-
-    // دون نت أولاً دائماً إلا في وضع «أونلاين» الصريح.
-    final onDevice = _speechMode != TasmeeSpeechMode.onlineOnly;
-    if (!_continuousVoiceActive || !mounted) return;
-
-    // 4) بدء الاستماع عبر المستمع المشترك: لا انتظار بمهلة
-    // لمستقبل listen()، بل انتظار حالة listening الفعلية.
-    // أخطاء البدء يبلّغ عنها هذا المسار نفسه (انظر
-    // _suppressListenerErrorUntil) فلا يظهر الخطأ مرتين.
-    // نافذة الكتم تغطي مهلة البدء كاملة (8 ثوانٍ) + هامش،
-    // وإلا أبلغ اشتراك الحالة عن نفس الفشل مرة ثانية.
     _suppressListenerErrorUntil = DateTime.now().add(
       TasmeeSpeech.listenStartTimeout + const Duration(seconds: 3),
     );
-    var failure = await _listener.startListening(
+    final failure = await _listener.startListening(
       localeId: localeToUse,
-      onDevice: onDevice,
+      onDevice: !online,
       listenMode: TasmeeListenMode.confirmation,
     );
     if (failure != null) {
-      // أي فشل في بدء دون نت (أو الأونلاين الصريح): مسبار
-      // فوراً دون محاولة أخرى تلقائية ودون رسالة مهلة عامة.
       _switchToMasbarNow(pageAyahs, failure);
       return;
     }
     if (mounted && _continuousVoiceActive) {
       setState(() {
+        _isMisbarActive = false;
+        _currentMisbarQuestion = null;
+        _selectedMisbarOptionIndex = null;
         _isSpeechListening = true;
-        _listeningOnDevice = onDevice;
+        _listeningOnDevice = !online;
       });
     }
   }
 
-  /// التحويل الفوري إلى نمط مسبار عند تعذّر الصوت: يعيد زر
-  /// الأعلى إلى «التسميع» (لا يبقى عالقاً على «إيقاف»)،
-  /// ويُفعّل مسبار من نفس موضع الكلمة، ويعرض إشعاراً (لا
-  /// شاشة خطأ حمراء) يسمّي السبب ويؤكد استمرار التسميع
-  /// باللمس، مع إجراء لاحق صريح: «جرّب أونلاين».
-  void _switchToMasbarNow(
-    List<Ayah> pageAyahs,
-    TasmeeStartFailure failure,
-  ) {
+  /// التحويل الفوري إلى نمط مسبار عند تعذّر الوضع المضغوط:
+  /// تبقى الجلسة مستمرة باللمس من نفس موضع الكلمة، ويظهر
+  /// إجراء صريح لضغط الزر الآخر، دون انتقال تلقائي إليه.
+  void _switchToMasbarNow(List<Ayah> pageAyahs, TasmeeStartFailure failure) {
     _continuousVoiceActive = false;
     if (!mounted) return;
     final qData = ref.read(quranDataProvider).valueOrNull;
@@ -371,86 +408,38 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
     if (qData != null) {
       _loadNextMisbarQuestion(pageAyahs, qData);
     }
+    final oppositeMode = _speechMode.isOnline
+        ? TasmeeSpeechMode.offlineOnly
+        : TasmeeSpeechMode.onlineOnly;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(TasmeeSpeech.masbarNoticeFor(failure)),
+        content: Text(
+          TasmeeSpeech.masbarNoticeFor(failure, online: _speechMode.isOnline),
+        ),
         backgroundColor: const Color(0xFF0B3D2E),
         behavior: SnackBarBehavior.floating,
         duration: const Duration(seconds: 6),
-        action: SnackBarAction(
-          label: 'جرّب أونلاين',
-          textColor: Colors.white,
-          onPressed: () => _tryOnlineVoice(pageAyahs),
-        ),
+        action: failure == TasmeeStartFailure.permissionDenied
+            ? SnackBarAction(
+                label: 'الإعدادات',
+                textColor: Colors.white,
+                onPressed: openAppSettings,
+              )
+            : SnackBarAction(
+                label: oppositeMode.isOnline ? 'أون لاين' : 'أوف لاين',
+                textColor: Colors.white,
+                onPressed: () =>
+                    _toggleVoiceRecitation(pageAyahs, mode: oppositeMode),
+              ),
       ),
     );
   }
 
-  /// خيار لاحق صريح فقط (لا يُستدعى تلقائياً أبداً): من داخل
-  /// نمط مسبار، يجرّب الصوت أونلاين مرة واحدة. عند نجاحه يعود
-  /// التسميع الصوتي (أونلاين) ويخرج من مسبار؛ وعند فشله تبقى
-  /// الجلسة في مسبار دون توقف.
-  Future<void> _tryOnlineVoice(List<Ayah> pageAyahs) async {
-    if (!mounted || !_isRecitationMode || !_isMisbarActive) return;
-    if (!await _hasInternetSafe()) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'لا يوجد اتصال إنترنت — أكمل في نمط مسبار، وأعد المحاولة أونلاين عند توفر الإنترنت.',
-          ),
-          backgroundColor: Color(0xFFD32F2F),
-          behavior: SnackBarBehavior.floating,
-          duration: Duration(seconds: 4),
-        ),
-      );
-      return;
-    }
-    final locales = await _listener.availableLocales();
-    final localeId = TasmeeSpeech.pickArabicLocale(
-          locales.map((l) => l.localeId),
-        ) ??
-        'ar-SA';
-    _continuousVoiceActive = true;
-    _suppressListenerErrorUntil = DateTime.now().add(
-      TasmeeSpeech.listenStartTimeout + const Duration(seconds: 3),
-    );
-    final failure = await _listener.startListening(
-      localeId: localeId,
-      onDevice: false,
-      listenMode: TasmeeListenMode.confirmation,
-    );
-    if (!mounted) return;
-    if (failure != null) {
-      _continuousVoiceActive = false;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            '${TasmeeStartFailure.dualModeFailed.message} — أكمل في نمط مسبار دون توقف.',
-          ),
-          backgroundColor: const Color(0xFFD32F2F),
-          behavior: SnackBarBehavior.floating,
-          duration: const Duration(seconds: 6),
-        ),
-      );
-      return;
-    }
-    setState(() {
-      _isMisbarActive = false;
-      _currentMisbarQuestion = null;
-      _selectedMisbarOptionIndex = null;
-      _isSpeechListening = true;
-      _listeningOnDevice = false;
-    });
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('عاد التسميع الصوتي — الوضع: أونلاين.'),
-        backgroundColor: Color(0xFF0B3D2E),
-        behavior: SnackBarBehavior.floating,
-        duration: Duration(seconds: 3),
-      ),
-    );
-  }
+  Future<void> _tryOfflineVoice(List<Ayah> pageAyahs) =>
+      _toggleVoiceRecitation(pageAyahs, mode: TasmeeSpeechMode.offlineOnly);
+
+  Future<void> _tryOnlineVoice(List<Ayah> pageAyahs) =>
+      _toggleVoiceRecitation(pageAyahs, mode: TasmeeSpeechMode.onlineOnly);
 
   /// فحص اتصال بمهلة 3 ثوانٍ — `checkConnectivity` لا يعلق
   /// عادة، لكن لا نترك مسار البدء معلقاً على أي استدعاء.
@@ -469,12 +458,13 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
   void _processSpeechRecitation(String recognizedText, List<Ayah> pageAyahs) {
     if (recognizedText.isEmpty) return;
     _ensurePageTokens(pageAyahs);
-    if (_currentPageTokens.isEmpty || _currentWordIndex >= _currentPageTokens.length) return;
+    if (_currentPageTokens.isEmpty ||
+        _currentWordIndex >= _currentPageTokens.length)
+      return;
 
-    var normalizedSpoken = ArabicNormalizer.normalize(recognizedText)
-        .split(RegExp(r'\s+'))
-        .where((w) => w.isNotEmpty)
-        .toList();
+    var normalizedSpoken = ArabicNormalizer.normalize(
+      recognizedText,
+    ).split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
     if (normalizedSpoken.isEmpty) return;
 
     // البسملة المنطوقة في بداية سورة ليست من الآية 1 ولا تُحسب
@@ -484,7 +474,8 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
     if (_currentWordIndex == 0 && _currentPageTokens.isNotEmpty) {
       final firstAyah = _currentPageTokens.first.ayah;
       final qData = ref.read(quranDataProvider).valueOrNull;
-      final startsWithBasmala = firstAyah.numberInSurah == 1 &&
+      final startsWithBasmala =
+          firstAyah.numberInSurah == 1 &&
           qData != null &&
           qData.surah(firstAyah.surahNumber).basmala != null;
       if (startsWithBasmala) {
@@ -497,7 +488,8 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
     int spokenStart = 0;
     bool advanced = false;
 
-    while (scanIdx < _currentPageTokens.length && spokenStart < normalizedSpoken.length) {
+    while (scanIdx < _currentPageTokens.length &&
+        spokenStart < normalizedSpoken.length) {
       final target = _currentPageTokens[scanIdx];
       bool match = false;
       for (int i = spokenStart; i < normalizedSpoken.length; i++) {
@@ -527,13 +519,22 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
     }
 
     // Check if reciter spoke an incorrect word
-    if (!advanced && _currentWordIndex < _currentPageTokens.length && normalizedSpoken.isNotEmpty) {
+    if (!advanced &&
+        _currentWordIndex < _currentPageTokens.length &&
+        normalizedSpoken.isNotEmpty) {
       final latestSpoken = normalizedSpoken.last;
       final currentTarget = _currentPageTokens[_currentWordIndex];
 
-      final matchesCurrent = _wordsMatch(latestSpoken, currentTarget.normalizedWord);
-      final matchesNext = (_currentWordIndex + 1 < _currentPageTokens.length) &&
-          _wordsMatch(latestSpoken, _currentPageTokens[_currentWordIndex + 1].normalizedWord);
+      final matchesCurrent = _wordsMatch(
+        latestSpoken,
+        currentTarget.normalizedWord,
+      );
+      final matchesNext =
+          (_currentWordIndex + 1 < _currentPageTokens.length) &&
+          _wordsMatch(
+            latestSpoken,
+            _currentPageTokens[_currentWordIndex + 1].normalizedWord,
+          );
 
       if (!matchesCurrent &&
           !matchesNext &&
@@ -563,7 +564,8 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
     setState(() {
       _mistakeWordIndices.add(targetToken.globalIndex);
       _mistakeWordKeys.add(targetToken.key);
-      _activeMistakeAlert = 'تنبيه خطأ: قيل "$spoken" والصواب "${targetToken.rawWord}"';
+      _activeMistakeAlert =
+          'تنبيه خطأ: قيل "$spoken" والصواب "${targetToken.rawWord}"';
     });
 
     // 3. Log mistake to MistakesStore for review
@@ -620,7 +622,9 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('تلميح للكلمة القادمة في الآية (${toArabicDigits(target.ayah.numberInSurah)}): تبدأ بحرف "$firstChar"'),
+        content: Text(
+          'تلميح للكلمة القادمة في الآية (${toArabicDigits(target.ayah.numberInSurah)}): تبدأ بحرف "$firstChar"',
+        ),
         duration: const Duration(seconds: 2),
         behavior: SnackBarBehavior.floating,
       ),
@@ -638,19 +642,33 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
     // Handle 'ال' prefix variation
     final sNoAl = spoken.startsWith('ال') ? spoken.substring(2) : spoken;
     final wNoAl = normWord.startsWith('ال') ? normWord.substring(2) : normWord;
-    if (sNoAl.isNotEmpty && (sNoAl == wNoAl || sNoAl == normWord || spoken == wNoAl)) return true;
+    if (sNoAl.isNotEmpty &&
+        (sNoAl == wNoAl || sNoAl == normWord || spoken == wNoAl))
+      return true;
 
     // Handle 'و' / 'ف' / 'ب' / 'ل' prefixes
-    final sClean = (spoken.startsWith('و') || spoken.startsWith('ف') || spoken.startsWith('ب') || spoken.startsWith('ل'))
+    final sClean =
+        (spoken.startsWith('و') ||
+            spoken.startsWith('ف') ||
+            spoken.startsWith('ب') ||
+            spoken.startsWith('ل'))
         ? spoken.substring(1)
         : spoken;
-    final wClean = (normWord.startsWith('و') || normWord.startsWith('ف') || normWord.startsWith('ب') || normWord.startsWith('ل'))
+    final wClean =
+        (normWord.startsWith('و') ||
+            normWord.startsWith('ف') ||
+            normWord.startsWith('ب') ||
+            normWord.startsWith('ل'))
         ? normWord.substring(1)
         : normWord;
-    if (sClean.isNotEmpty && (sClean == wClean || sClean == normWord || spoken == wClean)) return true;
+    if (sClean.isNotEmpty &&
+        (sClean == wClean || sClean == normWord || spoken == wClean))
+      return true;
 
     // 1-character difference for words >= 4 letters (dialect / phonetic recognizer variations)
-    if (spoken.length >= 4 && normWord.length >= 4 && (spoken.length - normWord.length).abs() <= 1) {
+    if (spoken.length >= 4 &&
+        normWord.length >= 4 &&
+        (spoken.length - normWord.length).abs() <= 1) {
       int diff = 0;
       int i = 0, j = 0;
       while (i < spoken.length && j < normWord.length) {
@@ -720,18 +738,18 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
     }
   }
 
-  /// زر التسميع الوحيد في هذه الشاشة (في الأعلى): يبدأ التسميع
-  /// الصوتي ويوقفه. عند التفعيل يدخل وضع التسميع ويبدأ الاستماع
-  /// فوراً؛ وعند الإيقاف يوقف الاستماع ويخرج من الوضع — دون
-  /// التخلص من المستمع أبداً (إلا عند التخلص من الشاشة نفسها
-  /// في dispose)، فالزر نفسه سيعيد بدء التسميع لاحقاً.
-  /// (إصلاح: النسخة السابقة كانت تلغي اشتراكات المستمع وتتخلص
-  /// منه عند الإيقاف، فيتعطل زر التسميع نهائياً حتى إعادة فتح
-  /// الصفحة، وكانت لا تستدعي بدء الاستماع أصلاً.)
-  Future<void> _toggleRecitationModeForCurrentPage() async {
+  /// زرّا التسميع في الأعلى: «أوف لاين» الأساسي و«أون لاين»
+  /// المستقل. أول ضغط يدخل وضع التسميع ويبدأ بالوضع المضغوط؛
+  /// ضغط الزر النشط نفسه يخرج من التسميع، وضغط الزر الآخر
+  /// يبدّل إليه مع بقاء التقدم. إن كانت الجلسة في مسبار أو
+  /// الصوت متوقفاً يبدأ الزر المضغوط من نفس الموضع.
+  Future<void> _toggleRecitationModeForCurrentPage(
+    TasmeeSpeechMode mode,
+  ) async {
+    final requestedMode = mode.explicitTasmeeMode;
     final pageAyahs =
         ref.read(quranDataProvider).valueOrNull?.pages[_currentPage] ??
-            const <Ayah>[];
+        const <Ayah>[];
     if (!_isRecitationMode) {
       setState(() {
         _isRecitationMode = true;
@@ -744,40 +762,49 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'تم تفعيل وضع التسميع للصفحة ${toArabicDigits(_currentPage)} — جارٍ بدء الاستماع…',
+            'تم تفعيل التسميع ${requestedMode.isOnline ? 'أون لاين' : 'أوف لاين'} للصفحة ${toArabicDigits(_currentPage)} — جارٍ بدء الاستماع…',
             style: const TextStyle(fontFamily: 'Amiri'),
           ),
-          backgroundColor: const Color(0xFF0B3D2E),
+          backgroundColor: requestedMode.isOnline
+              ? const Color(0xFF1565C0)
+              : const Color(0xFF0B3D2E),
           duration: const Duration(seconds: 2),
           behavior: SnackBarBehavior.floating,
         ),
       );
-      // بدء الاستماع من هذا الزر وحده.
-      await _toggleVoiceRecitation(pageAyahs);
+      await _toggleVoiceRecitation(pageAyahs, mode: requestedMode);
       return;
     }
-    _continuousVoiceActive = false;
-    _misbarAutoAdvanceTimer?.cancel();
-    unawaited(_listener.stop());
-    setState(() {
-      _isRecitationMode = false;
-      _isMisbarActive = false;
-      _isSpeechListening = false;
-      _lastSpokenWords = '';
-      _activeMistakeAlert = null;
-      _resetRecitationState();
-    });
-    ScaffoldMessenger.of(context).hideCurrentSnackBar();
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text(
-          'تم إيقاف التسميع والعودة للقراءة العادية.',
-          style: TextStyle(fontFamily: 'Amiri'),
+
+    if (_continuousVoiceActive && requestedMode == _speechMode) {
+      _continuousVoiceActive = false;
+      _misbarAutoAdvanceTimer?.cancel();
+      unawaited(_listener.stop());
+      setState(() {
+        _isRecitationMode = false;
+        _isMisbarActive = false;
+        _isSpeechListening = false;
+        _listeningOnDevice = null;
+        _lastSpokenWords = '';
+        _activeMistakeAlert = null;
+        _resetRecitationState();
+      });
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'تم إيقاف التسميع والعودة للقراءة العادية.',
+            style: TextStyle(fontFamily: 'Amiri'),
+          ),
+          duration: Duration(seconds: 2),
+          behavior: SnackBarBehavior.floating,
         ),
-        duration: const Duration(seconds: 2),
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
+      );
+      return;
+    }
+
+    // تبديل صريح أو إعادة بدء من مسبار/الإيقاف، دون تصفير التقدم.
+    await _toggleVoiceRecitation(pageAyahs, mode: requestedMode);
   }
 
   void _toggleMisbarMode(List<Ayah> pageAyahs, QuranData data) {
@@ -807,7 +834,9 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('ما شاء الله! أتممت تسميع جميع كلمات هذه الصفحة بنجاح 🎉'),
+            content: Text(
+              'ما شاء الله! أتممت تسميع جميع كلمات هذه الصفحة بنجاح 🎉',
+            ),
             backgroundColor: Color(0xFF0B3D2E),
             behavior: SnackBarBehavior.floating,
           ),
@@ -822,21 +851,24 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
         .split(RegExp(r'\s+'))
         .where((w) => w.isNotEmpty)
         .toList();
-    final startIdx = (targetToken.wordIndexInAyah - 4) >= 0 ? (targetToken.wordIndexInAyah - 4) : 0;
+    final startIdx = (targetToken.wordIndexInAyah - 4) >= 0
+        ? (targetToken.wordIndexInAyah - 4)
+        : 0;
     final prefixWords = (targetToken.wordIndexInAyah <= wordsInAyah.length)
         ? wordsInAyah.sublist(startIdx, targetToken.wordIndexInAyah)
         : <String>[];
     final contextBefore = prefixWords.join(' ');
 
-    final question = MisbarRecitationService.instance.createQuestionForTargetWord(
-      ayah: targetToken.ayah,
-      surah: surah,
-      wordIndexInAyah: targetToken.wordIndexInAyah,
-      targetWord: targetToken.rawWord,
-      contextBefore: contextBefore,
-      pageAyahs: ayahs,
-      quranData: qData,
-    );
+    final question = MisbarRecitationService.instance
+        .createQuestionForTargetWord(
+          ayah: targetToken.ayah,
+          surah: surah,
+          wordIndexInAyah: targetToken.wordIndexInAyah,
+          targetWord: targetToken.rawWord,
+          contextBefore: contextBefore,
+          pageAyahs: ayahs,
+          quranData: qData,
+        );
 
     setState(() {
       _currentMisbarQuestion = question;
@@ -900,7 +932,10 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
     }
   }
 
-  Future<void> _handleWordLongPress(RecitationWordToken token, Surah surah) async {
+  Future<void> _handleWordLongPress(
+    RecitationWordToken token,
+    Surah surah,
+  ) async {
     setState(() {
       _mistakeWordIndices.add(token.globalIndex);
       _mistakeWordKeys.add(token.key);
@@ -922,7 +957,9 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('تم تسجيل كلمة "${token.rawWord}" في سجل «أخطائي» لمراجعتها.'),
+          content: Text(
+            'تم تسجيل كلمة "${token.rawWord}" في سجل «أخطائي» لمراجعتها.',
+          ),
           backgroundColor: const Color(0xFFD32F2F),
           duration: const Duration(seconds: 2),
           action: SnackBarAction(
@@ -946,11 +983,15 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
     super.initState();
     _listener = TasmeeListener(recognizer: SpeechToTextRecognizer());
     _subscribeToListener();
-    // وضع التعرف الذي اختاره المستخدم (من شاشة التسميع) — يُحمل
-    // مرة واحدة عند فتح الصفحة، والافتراضي تلقائي.
-    unawaited(TasmeeSpeech.loadMode().then((mode) {
-      if (mounted) setState(() => _speechMode = mode);
-    }));
+    // آخر زر صريح اختاره المستخدم؛ أي «تلقائي» قديم يعني
+    // «أوف لاين» الأساسي، لا انتقالاً تلقائياً بين الزرين.
+    unawaited(
+      TasmeeSpeech.loadMode().then((mode) {
+        if (mounted) {
+          setState(() => _speechMode = mode.explicitTasmeeMode);
+        }
+      }),
+    );
     _currentPage = widget.initialPage;
     _isRecitationMode = widget.startRecitation;
     _controller = PageController(initialPage: widget.initialPage - 1);
@@ -975,17 +1016,22 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
 
         // مؤشر المشغّل داخل قائمة التشغيل؛ أضف الإزاحة ليصير
         // مؤشراً داخل الصفحة (قائمة أوفلاين قد تبدأ من آية لاحقة).
-        final pageIndex =
-            index == null ? null : index + _playlistStartPageIndex;
+        final pageIndex = index == null
+            ? null
+            : index + _playlistStartPageIndex;
 
         // Check if we hit the Stop Boundary
         if (_stopAfterAyahNumber != null && pageIndex != null) {
-          final stopIndex = ayahs.indexWhere((a) => a.number == _stopAfterAyahNumber);
+          final stopIndex = ayahs.indexWhere(
+            (a) => a.number == _stopAfterAyahNumber,
+          );
           if (stopIndex != -1 && pageIndex > stopIndex) {
             _audioPlayer.pause();
             ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(
-                content: Text('تم إيقاف التلاوة تلقائياً عند الآية المحددة للحفظ'),
+                content: Text(
+                  'تم إيقاف التلاوة تلقائياً عند الآية المحددة للحفظ',
+                ),
                 duration: Duration(seconds: 2),
               ),
             );
@@ -1004,11 +1050,14 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
         final data = ref.read(quranDataProvider).valueOrNull;
         if (data != null) {
           final pageAyahs = data.pages[_currentPage] ?? const <Ayah>[];
-          // بدء الاستماع عبر زر التسميع نفسه: الاستدعاء المباشر
-          // لـ _startListeningSession كان يعود فوراً لأن
-          // _continuousVoiceActive ما زال false، فلا يبدأ
-          // التسميع أبداً عند الدخول من سؤال «اقرأ من …».
-          unawaited(_toggleVoiceRecitation(pageAyahs));
+          // الدخول التلقائي من سؤال «اقرأ من …» يبدأ بزر
+          // «أوف لاين» الأساسي؛ زر «أون لاين» يبقى صريحاً.
+          unawaited(
+            _toggleVoiceRecitation(
+              pageAyahs,
+              mode: TasmeeSpeechMode.offlineOnly,
+            ),
+          );
         }
       }
     });
@@ -1026,7 +1075,8 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
     _playerStateSubscription?.cancel();
     _indexSubscription?.cancel();
     // Do NOT dispose _audioPlayer (shared singleton). Pause if this page was active.
-    if (AppAudioService.instance.activeContext == 'quran_page_$_currentPage' && _audioPlayer.playing) {
+    if (AppAudioService.instance.activeContext == 'quran_page_$_currentPage' &&
+        _audioPlayer.playing) {
       _audioPlayer.pause();
     }
     _controller.dispose();
@@ -1039,7 +1089,9 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
   Future<ConcatenatingAudioSource> _buildPagePlaylist(List<Ayah> ayahs) async {
     final sources = <AudioSource>[];
     for (final ayah in ayahs) {
-      final source = await QuranAudioService.instance.resolveAyahAudioSource(ayah);
+      final source = await QuranAudioService.instance.resolveAyahAudioSource(
+        ayah,
+      );
       sources.add(source);
     }
     // ignore: deprecated_member_use
@@ -1055,11 +1107,13 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
   Future<bool> _isDeviceOffline() async {
     try {
       final results = await Connectivity().checkConnectivity();
-      return !results.any((r) =>
-          r == ConnectivityResult.wifi ||
-          r == ConnectivityResult.mobile ||
-          r == ConnectivityResult.ethernet ||
-          r == ConnectivityResult.vpn);
+      return !results.any(
+        (r) =>
+            r == ConnectivityResult.wifi ||
+            r == ConnectivityResult.mobile ||
+            r == ConnectivityResult.ethernet ||
+            r == ConnectivityResult.vpn,
+      );
     } catch (_) {
       return false;
     }
@@ -1076,8 +1130,10 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
     required QuranData data,
     required String targetContext,
   }) async {
-    final plan = await QuranAudioService.instance
-        .planOfflineAyahPlayback(pageAyahs, startIndex);
+    final plan = await QuranAudioService.instance.planOfflineAyahPlayback(
+      pageAyahs,
+      startIndex,
+    );
     if (plan.playable.isEmpty) {
       if (mounted) {
         setState(() => _currentPlayingAyahIndex = null);
@@ -1103,10 +1159,8 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
           action: SnackBarAction(
             label: 'تنزيل السورة',
             textColor: const Color(0xFFC5A059),
-            onPressed: () => _downloadSurahAndPlay(
-              data.surah(missing.surahNumber),
-              missing,
-            ),
+            onPressed: () =>
+                _downloadSurahAndPlay(data.surah(missing.surahNumber), missing),
           ),
           duration: const Duration(seconds: 5),
         ),
@@ -1148,9 +1202,7 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              LinearProgressIndicator(
-                value: value > 0 ? value : null,
-              ),
+              LinearProgressIndicator(value: value > 0 ? value : null),
               const SizedBox(height: 12),
               Text('تم تنزيل ${toArabicDigits((value * 100).toInt())}٪'),
             ],
@@ -1262,7 +1314,9 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
     }
     if (fullPageAyahs.isEmpty) return;
 
-    final targetIndex = fullPageAyahs.indexWhere((a) => a.number == ayah.number);
+    final targetIndex = fullPageAyahs.indexWhere(
+      (a) => a.number == ayah.number,
+    );
     if (targetIndex == -1) return;
 
     final targetContext = 'quran_page_${ayah.page}';
@@ -1275,7 +1329,8 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
 
     try {
       // Check if the current player already has the exact matching playlist for this page
-      final hasMatchingPageLoaded = currentContext == targetContext &&
+      final hasMatchingPageLoaded =
+          currentContext == targetContext &&
           _audioPlayer.audioSource != null &&
           _audioPlayer.sequence.length == fullPageAyahs.length;
 
@@ -1316,7 +1371,9 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
     } catch (e) {
       debugPrint('Error playing from ayah ${ayah.number}: $e');
       if (mounted) {
-        final isOffline = await QuranAudioService.instance.isPageOffline(fullPageAyahs);
+        final isOffline = await QuranAudioService.instance.isPageOffline(
+          fullPageAyahs,
+        );
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -1353,14 +1410,16 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
     setState(() {
       if (_stopAfterAyahNumber == ayah.number) {
         _stopAfterAyahNumber = null;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('تم إلغاء نقطة التوقف')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('تم إلغاء نقطة التوقف')));
       } else {
         _stopAfterAyahNumber = ayah.number;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('سيتم التوقف تلقائياً بعد الآية ${toArabicDigits(ayah.numberInSurah)}'),
+            content: Text(
+              'سيتم التوقف تلقائياً بعد الآية ${toArabicDigits(ayah.numberInSurah)}',
+            ),
             duration: const Duration(seconds: 2),
           ),
         );
@@ -1370,14 +1429,16 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
 
   /// Toggles between Play and Pause for the current active page.
   Future<void> _togglePlayPause(List<Ayah> ayahs) async {
-    final isThisPage = AppAudioService.instance.activeContext == 'quran_page_$_currentPage';
+    final isThisPage =
+        AppAudioService.instance.activeContext == 'quran_page_$_currentPage';
     final state = _audioPlayer.playerState;
 
     if (!isThisPage ||
         state.processingState == ProcessingState.idle ||
         state.processingState == ProcessingState.completed ||
         _audioPlayer.audioSource == null) {
-      final startIndex = (_currentPlayingAyahIndex != null &&
+      final startIndex =
+          (_currentPlayingAyahIndex != null &&
               _currentPlayingAyahIndex! >= 0 &&
               _currentPlayingAyahIndex! < ayahs.length)
           ? _currentPlayingAyahIndex!
@@ -1402,7 +1463,12 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
   }
 
   /// Displays the polished Tafsir BottomSheet for the selected Ayah.
-  void _showTafsirBottomSheet(BuildContext context, Ayah ayah, Surah surah, [List<Ayah>? pageAyahs]) {
+  void _showTafsirBottomSheet(
+    BuildContext context,
+    Ayah ayah,
+    Surah surah, [
+    List<Ayah>? pageAyahs,
+  ]) {
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
@@ -1411,7 +1477,9 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
         return StatefulBuilder(
           builder: (sheetContext, setModalState) {
             final currentBookmarks = ref.watch(bookmarksProvider);
-            final currentlyBookmarked = currentBookmarks.any((b) => b.ayahNumber == ayah.number);
+            final currentlyBookmarked = currentBookmarks.any(
+              (b) => b.ayahNumber == ayah.number,
+            );
 
             return DraggableScrollableSheet(
               initialChildSize: 0.75,
@@ -1423,7 +1491,9 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                   child: Container(
                     decoration: const BoxDecoration(
                       color: Color(0xFFFDFBF7),
-                      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+                      borderRadius: BorderRadius.vertical(
+                        top: Radius.circular(24),
+                      ),
                       boxShadow: [
                         BoxShadow(
                           color: Colors.black26,
@@ -1487,11 +1557,16 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                               ),
                             ),
                             Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 4,
+                              ),
                               decoration: BoxDecoration(
                                 color: const Color(0xFFC5A059).withAlpha(35),
                                 borderRadius: BorderRadius.circular(12),
-                                border: Border.all(color: const Color(0xFFC5A059).withAlpha(80)),
+                                border: Border.all(
+                                  color: const Color(0xFFC5A059).withAlpha(80),
+                                ),
                               ),
                               child: const Text(
                                 'التفسير الميسر',
@@ -1504,27 +1579,43 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                             ),
                             const SizedBox(width: 6),
                             IconButton(
-                              icon: const Icon(Icons.close_rounded, color: Colors.black54, size: 22),
+                              icon: const Icon(
+                                Icons.close_rounded,
+                                color: Colors.black54,
+                                size: 22,
+                              ),
                               onPressed: () => Navigator.pop(ctx),
                               padding: EdgeInsets.zero,
                               constraints: const BoxConstraints(),
                             ),
                           ],
                         ),
-                        const Divider(color: Color(0xFFE5D4A3), thickness: 1, height: 22),
+                        const Divider(
+                          color: Color(0xFFE5D4A3),
+                          thickness: 1,
+                          height: 22,
+                        ),
 
                         // Scrollable content: Ayah box, Quick actions, and Tafsir text
                         Expanded(
                           child: FutureBuilder<String>(
-                            future: TafsirService.getTafsirByNumbers(ayah.surahNumber, ayah.numberInSurah),
+                            future: TafsirService.getTafsirByNumbers(
+                              ayah.surahNumber,
+                              ayah.numberInSurah,
+                            ),
                             builder: (context, snapshot) {
-                              final isLoading = snapshot.connectionState == ConnectionState.waiting;
-                              final tafsirText = snapshot.data ?? (isLoading ? '' : 'تعذر تحميل التفسير');
+                              final isLoading =
+                                  snapshot.connectionState ==
+                                  ConnectionState.waiting;
+                              final tafsirText =
+                                  snapshot.data ??
+                                  (isLoading ? '' : 'تعذر تحميل التفسير');
 
                               return SingleChildScrollView(
                                 controller: scrollCtrl,
                                 child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
                                   children: [
                                     // Ayah Decorative Card
                                     Container(
@@ -1532,10 +1623,15 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                                       decoration: BoxDecoration(
                                         color: Colors.white,
                                         borderRadius: BorderRadius.circular(16),
-                                        border: Border.all(color: const Color(0xFFE5D4A3), width: 1.2),
+                                        border: Border.all(
+                                          color: const Color(0xFFE5D4A3),
+                                          width: 1.2,
+                                        ),
                                         boxShadow: [
                                           BoxShadow(
-                                            color: const Color(0xFF0B3D2E).withAlpha(8),
+                                            color: const Color(
+                                              0xFF0B3D2E,
+                                            ).withAlpha(8),
                                             blurRadius: 8,
                                             offset: const Offset(0, 2),
                                           ),
@@ -1576,7 +1672,8 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                                                 avatar: Icon(
                                                   offline
                                                       ? Icons.cloud_done_rounded
-                                                      : Icons.play_arrow_rounded,
+                                                      : Icons
+                                                            .play_arrow_rounded,
                                                   color: Colors.white,
                                                   size: 20,
                                                 ),
@@ -1585,12 +1682,24 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                                                       ? 'استماع أوفلاين من الآية ${toArabicDigits(ayah.numberInSurah)}'
                                                       : 'استماع من الآية ${toArabicDigits(ayah.numberInSurah)}',
                                                 ),
-                                                labelStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white),
-                                                backgroundColor: const Color(0xFF1B6B4A),
-                                                side: const BorderSide(color: Color(0xFFD4AF37), width: 0.8),
+                                                labelStyle: const TextStyle(
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.bold,
+                                                  color: Colors.white,
+                                                ),
+                                                backgroundColor: const Color(
+                                                  0xFF1B6B4A,
+                                                ),
+                                                side: const BorderSide(
+                                                  color: Color(0xFFD4AF37),
+                                                  width: 0.8,
+                                                ),
                                                 onPressed: () {
                                                   Navigator.pop(ctx);
-                                                  _playFromAyah(ayah, pageAyahs);
+                                                  _playFromAyah(
+                                                    ayah,
+                                                    pageAyahs,
+                                                  );
                                                 },
                                               );
                                             },
@@ -1600,16 +1709,36 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                                           // 2. Bookmark Ayah
                                           ActionChip(
                                             avatar: Icon(
-                                              currentlyBookmarked ? Icons.bookmark_rounded : Icons.bookmark_border_rounded,
+                                              currentlyBookmarked
+                                                  ? Icons.bookmark_rounded
+                                                  : Icons
+                                                        .bookmark_border_rounded,
                                               color: const Color(0xFF8C6D37),
                                               size: 18,
                                             ),
-                                            label: Text(currentlyBookmarked ? 'محفوظة' : 'حفظ كعلامة'),
-                                            labelStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF8C6D37)),
-                                            backgroundColor: const Color(0xFFC5A059).withAlpha(20),
-                                            side: const BorderSide(color: Color(0xFFC5A059), width: 0.6),
+                                            label: Text(
+                                              currentlyBookmarked
+                                                  ? 'محفوظة'
+                                                  : 'حفظ كعلامة',
+                                            ),
+                                            labelStyle: const TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.bold,
+                                              color: Color(0xFF8C6D37),
+                                            ),
+                                            backgroundColor: const Color(
+                                              0xFFC5A059,
+                                            ).withAlpha(20),
+                                            side: const BorderSide(
+                                              color: Color(0xFFC5A059),
+                                              width: 0.6,
+                                            ),
                                             onPressed: () {
-                                              ref.read(bookmarksProvider.notifier).toggle(ayah);
+                                              ref
+                                                  .read(
+                                                    bookmarksProvider.notifier,
+                                                  )
+                                                  .toggle(ayah);
                                               setModalState(() {});
                                             },
                                           ),
@@ -1617,20 +1746,39 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
 
                                           // 3. Copy Tafsir
                                           ActionChip(
-                                            avatar: const Icon(Icons.copy_rounded, color: Color(0xFF0B3D2E), size: 16),
+                                            avatar: const Icon(
+                                              Icons.copy_rounded,
+                                              color: Color(0xFF0B3D2E),
+                                              size: 16,
+                                            ),
                                             label: const Text('نسخ التفسير'),
-                                            labelStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0B3D2E)),
+                                            labelStyle: const TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.bold,
+                                              color: Color(0xFF0B3D2E),
+                                            ),
                                             backgroundColor: Colors.white,
-                                            side: const BorderSide(color: Color(0xFFE5D4A3)),
+                                            side: const BorderSide(
+                                              color: Color(0xFFE5D4A3),
+                                            ),
                                             onPressed: () {
                                               if (tafsirText.isNotEmpty) {
-                                                Clipboard.setData(ClipboardData(
-                                                  text: 'سورة ${surah.name} - الآية ${toArabicDigits(ayah.numberInSurah)}:\n"${ayah.text}"\n\nالتفسير الميسر:\n$tafsirText',
-                                                ));
-                                                ScaffoldMessenger.of(context).showSnackBar(
+                                                Clipboard.setData(
+                                                  ClipboardData(
+                                                    text:
+                                                        'سورة ${surah.name} - الآية ${toArabicDigits(ayah.numberInSurah)}:\n"${ayah.text}"\n\nالتفسير الميسر:\n$tafsirText',
+                                                  ),
+                                                );
+                                                ScaffoldMessenger.of(
+                                                  context,
+                                                ).showSnackBar(
                                                   const SnackBar(
-                                                    content: Text('تم نسخ الآية وتفسيرها بنجاح'),
-                                                    duration: Duration(seconds: 2),
+                                                    content: Text(
+                                                      'تم نسخ الآية وتفسيرها بنجاح',
+                                                    ),
+                                                    duration: Duration(
+                                                      seconds: 2,
+                                                    ),
                                                   ),
                                                 );
                                               }
@@ -1640,30 +1788,59 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
 
                                           // 4. Tajweed Rules
                                           ActionChip(
-                                            avatar: const Icon(Icons.record_voice_over_outlined, color: Color(0xFF2E7D32), size: 16),
+                                            avatar: const Icon(
+                                              Icons.record_voice_over_outlined,
+                                              color: Color(0xFF2E7D32),
+                                              size: 16,
+                                            ),
                                             label: const Text('أحكام التجويد'),
-                                            labelStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF2E7D32)),
+                                            labelStyle: const TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.bold,
+                                              color: Color(0xFF2E7D32),
+                                            ),
                                             backgroundColor: Colors.white,
-                                            side: const BorderSide(color: Color(0xFFE5D4A3)),
+                                            side: const BorderSide(
+                                              color: Color(0xFFE5D4A3),
+                                            ),
                                             onPressed: () {
                                               Navigator.pop(ctx);
-                                              _showTajweedBottomSheet(context, ayah, surah);
+                                              _showTajweedBottomSheet(
+                                                context,
+                                                ayah,
+                                                surah,
+                                              );
                                             },
                                           ),
                                           const SizedBox(width: 8),
 
                                           // 5. المتشابهات
                                           ActionChip(
-                                            avatar: const Icon(Icons.copy_all_rounded, color: Color(0xFF6A1B9A), size: 16),
+                                            avatar: const Icon(
+                                              Icons.copy_all_rounded,
+                                              color: Color(0xFF6A1B9A),
+                                              size: 16,
+                                            ),
                                             label: const Text('المتشابهات'),
-                                            labelStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF6A1B9A)),
+                                            labelStyle: const TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.bold,
+                                              color: Color(0xFF6A1B9A),
+                                            ),
                                             backgroundColor: Colors.white,
-                                            side: const BorderSide(color: Color(0xFFE5D4A3)),
+                                            side: const BorderSide(
+                                              color: Color(0xFFE5D4A3),
+                                            ),
                                             onPressed: () {
                                               Navigator.pop(ctx);
-                                              final data = ref.read(quranDataProvider).valueOrNull;
+                                              final data = ref
+                                                  .read(quranDataProvider)
+                                                  .valueOrNull;
                                               if (data != null) {
-                                                _showMutashabihatSheet(ayah, data);
+                                                _showMutashabihatSheet(
+                                                  ayah,
+                                                  data,
+                                                );
                                               }
                                             },
                                           ),
@@ -1671,16 +1848,32 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
 
                                           // 6. Ayah Options Menu
                                           ActionChip(
-                                            avatar: const Icon(Icons.more_horiz_rounded, color: Color(0xFF0B3D2E), size: 16),
+                                            avatar: const Icon(
+                                              Icons.more_horiz_rounded,
+                                              color: Color(0xFF0B3D2E),
+                                              size: 16,
+                                            ),
                                             label: const Text('المزيد'),
-                                            labelStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0B3D2E)),
+                                            labelStyle: const TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.bold,
+                                              color: Color(0xFF0B3D2E),
+                                            ),
                                             backgroundColor: Colors.white,
-                                            side: const BorderSide(color: Color(0xFFE5D4A3)),
+                                            side: const BorderSide(
+                                              color: Color(0xFFE5D4A3),
+                                            ),
                                             onPressed: () {
                                               Navigator.pop(ctx);
-                                              final data = ref.read(quranDataProvider).valueOrNull;
+                                              final data = ref
+                                                  .read(quranDataProvider)
+                                                  .valueOrNull;
                                               if (data != null) {
-                                                _showAyahMenu(ayah, data, pageAyahs ?? [ayah]);
+                                                _showAyahMenu(
+                                                  ayah,
+                                                  data,
+                                                  pageAyahs ?? [ayah],
+                                                );
                                               }
                                             },
                                           ),
@@ -1698,7 +1891,9 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                                           height: 18,
                                           decoration: BoxDecoration(
                                             color: const Color(0xFFC5A059),
-                                            borderRadius: BorderRadius.circular(2),
+                                            borderRadius: BorderRadius.circular(
+                                              2,
+                                            ),
                                           ),
                                         ),
                                         const SizedBox(width: 8),
@@ -1718,7 +1913,9 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                                     // Tafsir Body
                                     if (isLoading)
                                       const Padding(
-                                        padding: EdgeInsets.symmetric(vertical: 36),
+                                        padding: EdgeInsets.symmetric(
+                                          vertical: 36,
+                                        ),
                                         child: Center(
                                           child: CircularProgressIndicator(
                                             strokeWidth: 2.5,
@@ -1731,8 +1928,14 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                                         padding: const EdgeInsets.all(16),
                                         decoration: BoxDecoration(
                                           color: const Color(0xFFFAF7EE),
-                                          borderRadius: BorderRadius.circular(14),
-                                          border: Border.all(color: const Color(0xFFE5D4A3).withAlpha(120)),
+                                          borderRadius: BorderRadius.circular(
+                                            14,
+                                          ),
+                                          border: Border.all(
+                                            color: const Color(
+                                              0xFFE5D4A3,
+                                            ).withAlpha(120),
+                                          ),
                                         ),
                                         child: SelectableText(
                                           tafsirText,
@@ -1801,7 +2004,10 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                     ),
                     Row(
                       children: [
-                        const Icon(Icons.record_voice_over, color: Color(0xFF0B3D2E)),
+                        const Icon(
+                          Icons.record_voice_over,
+                          color: Color(0xFF0B3D2E),
+                        ),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
@@ -1816,7 +2022,11 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                         ),
                       ],
                     ),
-                    const Divider(color: Color(0xFFE5D4A3), thickness: 1, height: 20),
+                    const Divider(
+                      color: Color(0xFFE5D4A3),
+                      thickness: 1,
+                      height: 20,
+                    ),
                     Expanded(
                       child: ListView(
                         controller: scrollCtrl,
@@ -1826,7 +2036,9 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                             decoration: BoxDecoration(
                               color: Colors.white,
                               borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: const Color(0xFFE5D4A3)),
+                              border: Border.all(
+                                color: const Color(0xFFE5D4A3),
+                              ),
                             ),
                             child: Text(
                               '${ayah.text} ${ayahEndMarker(ayah.numberInSurah)}',
@@ -1842,7 +2054,11 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                           const SizedBox(height: 16),
                           const Text(
                             'الأحكام التجويدية المستخرجة:',
-                            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF0B3D2E)),
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 15,
+                              color: Color(0xFF0B3D2E),
+                            ),
                           ),
                           const SizedBox(height: 10),
                           for (final rule in rules)
@@ -1850,7 +2066,9 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                               margin: const EdgeInsets.only(bottom: 10),
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(12),
-                                side: BorderSide(color: rule.color.withAlpha(80)),
+                                side: BorderSide(
+                                  color: rule.color.withAlpha(80),
+                                ),
                               ),
                               child: Padding(
                                 padding: const EdgeInsets.all(14),
@@ -1882,7 +2100,11 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                                     const SizedBox(height: 6),
                                     Text(
                                       rule.description,
-                                      style: const TextStyle(fontSize: 13, height: 1.5, color: Colors.black87),
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        height: 1.5,
+                                        color: Colors.black87,
+                                      ),
                                     ),
                                     if (rule.examples.isNotEmpty) ...[
                                       const SizedBox(height: 6),
@@ -1891,10 +2113,20 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                                         children: [
                                           for (final ex in rule.examples)
                                             Chip(
-                                              label: Text(ex, style: TextStyle(fontSize: 11, color: rule.color, fontWeight: FontWeight.bold)),
-                                              backgroundColor: rule.color.withAlpha(20),
+                                              label: Text(
+                                                ex,
+                                                style: TextStyle(
+                                                  fontSize: 11,
+                                                  color: rule.color,
+                                                  fontWeight: FontWeight.bold,
+                                                ),
+                                              ),
+                                              backgroundColor: rule.color
+                                                  .withAlpha(20),
                                               padding: EdgeInsets.zero,
-                                              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                              materialTapTargetSize:
+                                                  MaterialTapTargetSize
+                                                      .shrinkWrap,
                                             ),
                                         ],
                                       ),
@@ -2022,10 +2254,18 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                       color: const Color(0xFF0B3D2E).withAlpha(15),
                       shape: BoxShape.circle,
                     ),
-                    child: const Icon(Icons.play_arrow_rounded, color: Color(0xFF0B3D2E)),
+                    child: const Icon(
+                      Icons.play_arrow_rounded,
+                      color: Color(0xFF0B3D2E),
+                    ),
                   ),
-                  title: const Text('تشغيل من هذه الآية', style: TextStyle(fontWeight: FontWeight.bold)),
-                  subtitle: const Text('بدء الاستماع من هذه الآية حتى نهاية الصفحة'),
+                  title: const Text(
+                    'تشغيل من هذه الآية',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  subtitle: const Text(
+                    'بدء الاستماع من هذه الآية حتى نهاية الصفحة',
+                  ),
                   // علامة أوفلاين إن كان ملف الآية منزّلاً.
                   trailing: FutureBuilder<bool>(
                     future: QuranAudioService.instance.isAyahOffline(ayah),
@@ -2051,12 +2291,17 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                   leading: Container(
                     padding: const EdgeInsets.all(8),
                     decoration: BoxDecoration(
-                      color: (isStopTarget ? Colors.red : Colors.amber).withAlpha(20),
+                      color: (isStopTarget ? Colors.red : Colors.amber)
+                          .withAlpha(20),
                       shape: BoxShape.circle,
                     ),
                     child: Icon(
-                      isStopTarget ? Icons.cancel_rounded : Icons.pause_circle_outline_rounded,
-                      color: isStopTarget ? Colors.red : const Color(0xFF8C6D37),
+                      isStopTarget
+                          ? Icons.cancel_rounded
+                          : Icons.pause_circle_outline_rounded,
+                      color: isStopTarget
+                          ? Colors.red
+                          : const Color(0xFF8C6D37),
                     ),
                   ),
                   title: Text(
@@ -2085,9 +2330,15 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                       color: const Color(0xFF1565C0).withAlpha(18),
                       shape: BoxShape.circle,
                     ),
-                    child: const Icon(Icons.menu_book_rounded, color: Color(0xFF1565C0)),
+                    child: const Icon(
+                      Icons.menu_book_rounded,
+                      color: Color(0xFF1565C0),
+                    ),
                   ),
-                  title: const Text('التفسير الميسر', style: TextStyle(fontWeight: FontWeight.bold)),
+                  title: const Text(
+                    'التفسير الميسر',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
                   subtitle: const Text('قراءة شرح وتفسير معاني الآية الكريمة'),
                   onTap: () {
                     Navigator.pop(ctx);
@@ -2103,10 +2354,18 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                       color: const Color(0xFF2E7D32).withAlpha(18),
                       shape: BoxShape.circle,
                     ),
-                    child: const Icon(Icons.record_voice_over_rounded, color: Color(0xFF2E7D32)),
+                    child: const Icon(
+                      Icons.record_voice_over_rounded,
+                      color: Color(0xFF2E7D32),
+                    ),
                   ),
-                  title: const Text('أحكام التجويد', style: TextStyle(fontWeight: FontWeight.bold)),
-                  subtitle: const Text('بيان القلقلة والمدود والإدغام والإخفاء في الآية'),
+                  title: const Text(
+                    'أحكام التجويد',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  subtitle: const Text(
+                    'بيان القلقلة والمدود والإدغام والإخفاء في الآية',
+                  ),
                   onTap: () {
                     Navigator.pop(ctx);
                     _showTajweedBottomSheet(context, ayah, surah);
@@ -2121,10 +2380,18 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                       color: const Color(0xFF6A1B9A).withAlpha(18),
                       shape: BoxShape.circle,
                     ),
-                    child: const Icon(Icons.copy_all_rounded, color: Color(0xFF6A1B9A)),
+                    child: const Icon(
+                      Icons.copy_all_rounded,
+                      color: Color(0xFF6A1B9A),
+                    ),
                   ),
-                  title: const Text('المتشابهات', style: TextStyle(fontWeight: FontWeight.bold)),
-                  subtitle: const Text('عرض الآيات التي تشترك مع هذه الآية في عبارات متطابقة'),
+                  title: const Text(
+                    'المتشابهات',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  subtitle: const Text(
+                    'عرض الآيات التي تشترك مع هذه الآية في عبارات متطابقة',
+                  ),
                   onTap: () {
                     Navigator.pop(ctx);
                     _showMutashabihatSheet(ayah, data);
@@ -2140,20 +2407,30 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                       shape: BoxShape.circle,
                     ),
                     child: Icon(
-                      isBookmarked ? Icons.bookmark_remove_rounded : Icons.bookmark_add_rounded,
+                      isBookmarked
+                          ? Icons.bookmark_remove_rounded
+                          : Icons.bookmark_add_rounded,
                       color: const Color(0xFFC5A059),
                     ),
                   ),
                   title: Text(
-                    isBookmarked ? 'إزالة من العلامات المرجعية' : 'إضافة إلى العلامات المرجعية',
+                    isBookmarked
+                        ? 'إزالة من العلامات المرجعية'
+                        : 'إضافة إلى العلامات المرجعية',
                     style: const TextStyle(fontWeight: FontWeight.bold),
                   ),
                   onTap: () async {
                     Navigator.pop(ctx);
-                    final added = await ref.read(bookmarksProvider.notifier).toggle(ayah);
+                    final added = await ref
+                        .read(bookmarksProvider.notifier)
+                        .toggle(ayah);
                     if (!mounted) return;
                     ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text(added ? 'تمت إضافة علامة' : 'تمت إزالة العلامة')),
+                      SnackBar(
+                        content: Text(
+                          added ? 'تمت إضافة علامة' : 'تمت إزالة العلامة',
+                        ),
+                      ),
                     );
                   },
                 ),
@@ -2166,14 +2443,23 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                       color: Colors.grey.withAlpha(30),
                       shape: BoxShape.circle,
                     ),
-                    child: const Icon(Icons.copy_rounded, color: Colors.black87),
+                    child: const Icon(
+                      Icons.copy_rounded,
+                      color: Colors.black87,
+                    ),
                   ),
-                  title: const Text('نسخ الآية الكريمة', style: TextStyle(fontWeight: FontWeight.bold)),
+                  title: const Text(
+                    'نسخ الآية الكريمة',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
                   onTap: () {
                     Navigator.pop(ctx);
-                    Clipboard.setData(ClipboardData(
-                      text: '${ayah.text} ${ayahEndMarker(ayah.numberInSurah)}',
-                    ));
+                    Clipboard.setData(
+                      ClipboardData(
+                        text:
+                            '${ayah.text} ${ayahEndMarker(ayah.numberInSurah)}',
+                      ),
+                    );
                     ScaffoldMessenger.of(context).showSnackBar(
                       const SnackBar(content: Text('تم نسخ الآية الكريمة')),
                     );
@@ -2184,6 +2470,54 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
           ),
         );
       },
+    );
+  }
+
+  Widget _buildTasmeeModeButton(TasmeeSpeechMode mode) {
+    final online = mode.isOnline;
+    final active =
+        _isRecitationMode && _continuousVoiceActive && _speechMode == mode;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 2),
+      child: Tooltip(
+        message: active
+            ? 'إيقاف التسميع ${online ? 'أون لاين' : 'أوف لاين'}'
+            : 'تسميع ${online ? 'أون لاين' : 'أوف لاين'}',
+        child: ElevatedButton.icon(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: active
+                ? const Color(0xFFD32F2F)
+                : online
+                ? const Color(0xFF1565C0)
+                : const Color(0xFF0B3D2E),
+            foregroundColor: Colors.white,
+            elevation: 0,
+            minimumSize: const Size(0, 34),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 0),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
+            ),
+          ),
+          icon: Icon(
+            active
+                ? Icons.stop_rounded
+                : online
+                ? Icons.wifi_rounded
+                : Icons.wifi_off_rounded,
+            size: 14,
+          ),
+          label: Text(
+            online ? 'أون لاين' : 'أوف لاين',
+            style: const TextStyle(
+              fontFamily: 'Amiri',
+              fontWeight: FontWeight.bold,
+              fontSize: 11,
+            ),
+          ),
+          onPressed: () => _toggleRecitationModeForCurrentPage(mode),
+        ),
+      ),
     );
   }
 
@@ -2202,36 +2536,8 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
           ),
         ),
         actions: [
-          // Prominent "التسميع" Toggle Action Button
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 4),
-            child: ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: _isRecitationMode
-                    ? const Color(0xFFD32F2F)
-                    : const Color(0xFFC5A059),
-                foregroundColor: Colors.white,
-                elevation: 0,
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(20),
-                ),
-              ),
-              icon: Icon(
-                _isRecitationMode ? Icons.visibility_rounded : Icons.record_voice_over_rounded,
-                size: 16,
-              ),
-              label: Text(
-                _isRecitationMode ? 'إيقاف التسميع' : 'التسميع',
-                style: const TextStyle(
-                  fontFamily: 'Amiri',
-                  fontWeight: FontWeight.bold,
-                  fontSize: 13,
-                ),
-              ),
-              onPressed: _toggleRecitationModeForCurrentPage,
-            ),
-          ),
+          _buildTasmeeModeButton(TasmeeSpeechMode.offlineOnly),
+          _buildTasmeeModeButton(TasmeeSpeechMode.onlineOnly),
           dataAsync.maybeWhen(
             data: (data) {
               final ayahs = data.pages[_currentPage] ?? const <Ayah>[];
@@ -2261,9 +2567,15 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                     value: 'audio_manager',
                     child: Row(
                       children: [
-                        Icon(Icons.download_for_offline_outlined, color: Color(0xFF0B3D2E)),
+                        Icon(
+                          Icons.download_for_offline_outlined,
+                          color: Color(0xFF0B3D2E),
+                        ),
                         SizedBox(width: 8),
-                        Text('إدارة التلاوات أوفلاين', style: TextStyle(fontFamily: 'Amiri')),
+                        Text(
+                          'إدارة التلاوات أوفلاين',
+                          style: TextStyle(fontFamily: 'Amiri'),
+                        ),
                       ],
                     ),
                   ),
@@ -2290,7 +2602,8 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
         error: (error, _) => Center(child: Text('تعذّر تحميل القرآن\n$error')),
         data: (data) {
           final currentPageAyahs = data.pages[_currentPage] ?? const <Ayah>[];
-          final activeAyahNumber = (_currentPlayingAyahIndex != null &&
+          final activeAyahNumber =
+              (_currentPlayingAyahIndex != null &&
                   _currentPlayingAyahIndex! < currentPageAyahs.length)
               ? currentPageAyahs[_currentPlayingAyahIndex!].number
               : null;
@@ -2331,14 +2644,23 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                   child: _PageContent(
                     page: page,
                     data: data,
-                    activeAyahNumber: page == _currentPage ? activeAyahNumber : null,
+                    activeAyahNumber: page == _currentPage
+                        ? activeAyahNumber
+                        : null,
                     stopAfterAyahNumber: _stopAfterAyahNumber,
-                    onAyahTap: (ayah) => _showTafsirBottomSheet(context, ayah, data.surah(ayah.surahNumber), currentPageAyahs),
+                    onAyahTap: (ayah) => _showTafsirBottomSheet(
+                      context,
+                      ayah,
+                      data.surah(ayah.surahNumber),
+                      currentPageAyahs,
+                    ),
                     isRecitationMode: _isRecitationMode && page == _currentPage,
                     currentWordIndex: _currentWordIndex,
                     hintedWordIndex: _hintedWordIndex,
                     mistakeWordIndices: _mistakeWordIndices,
-                    pageTokens: page == _currentPage ? _currentPageTokens : const [],
+                    pageTokens: page == _currentPage
+                        ? _currentPageTokens
+                        : const [],
                     onActiveWordTap: () {
                       _advanceRecitation(1);
                       if (_isMisbarActive) {
@@ -2349,7 +2671,9 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                       ScaffoldMessenger.of(context).hideCurrentSnackBar();
                       ScaffoldMessenger.of(context).showSnackBar(
                         const SnackBar(
-                          content: Text('يرجى قراءة أو كشف الكلمات بالتوالي بالترتيب كلمة بكلمة.'),
+                          content: Text(
+                            'يرجى قراءة أو كشف الكلمات بالتوالي بالترتيب كلمة بكلمة.',
+                          ),
                           duration: Duration(seconds: 1),
                           behavior: SnackBarBehavior.floating,
                         ),
@@ -2370,10 +2694,18 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
 
   Widget _buildRecitationFloatingBar(List<Ayah> pageAyahs, QuranData data) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final barBg = isDark ? AndalusianPalette.darkSurface : AndalusianPalette.lightSurface;
-    final borderCol = isDark ? AndalusianPalette.darkPrimary : AndalusianPalette.lightBorder;
-    final goldCol = isDark ? AndalusianPalette.darkAccentGold : AndalusianPalette.lightAccentGold;
-    final textCol = isDark ? AndalusianPalette.darkTextPrimary : AndalusianPalette.lightTextPrimary;
+    final barBg = isDark
+        ? AndalusianPalette.darkSurface
+        : AndalusianPalette.lightSurface;
+    final borderCol = isDark
+        ? AndalusianPalette.darkPrimary
+        : AndalusianPalette.lightBorder;
+    final goldCol = isDark
+        ? AndalusianPalette.darkAccentGold
+        : AndalusianPalette.lightAccentGold;
+    final textCol = isDark
+        ? AndalusianPalette.darkTextPrimary
+        : AndalusianPalette.lightTextPrimary;
 
     return SafeArea(
       bottom: true,
@@ -2401,7 +2733,11 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(Icons.error_outline_rounded, color: Colors.white, size: 20),
+                  const Icon(
+                    Icons.error_outline_rounded,
+                    color: Colors.white,
+                    size: 20,
+                  ),
                   const SizedBox(width: 8),
                   Flexible(
                     child: Text(
@@ -2428,13 +2764,21 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                 borderRadius: BorderRadius.circular(20),
                 border: Border.all(color: borderCol, width: 1.2),
                 boxShadow: const [
-                  BoxShadow(color: Colors.black26, blurRadius: 8, offset: Offset(0, 2)),
+                  BoxShadow(
+                    color: Colors.black26,
+                    blurRadius: 8,
+                    offset: Offset(0, 2),
+                  ),
                 ],
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(Icons.mic_rounded, color: Colors.redAccent, size: 16),
+                  const Icon(
+                    Icons.mic_rounded,
+                    color: Colors.redAccent,
+                    size: 16,
+                  ),
                   const SizedBox(width: 8),
                   // الوضع المستخدم في الاستماع الحالي.
                   if (_listeningOnDevice != null) ...[
@@ -2447,7 +2791,7 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                     ),
                     const SizedBox(width: 4),
                     Text(
-                      _listeningOnDevice! ? 'دون إنترنت' : 'أونلاين',
+                      _listeningOnDevice! ? 'أوف لاين' : 'أون لاين',
                       style: TextStyle(
                         color: goldCol,
                         fontSize: 11,
@@ -2507,7 +2851,9 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                       ScaffoldMessenger.of(context).hideCurrentSnackBar();
                       ScaffoldMessenger.of(context).showSnackBar(
                         const SnackBar(
-                          content: Text('تمت إعادة ضبط التسميع من أول كلمة في الصفحة.'),
+                          content: Text(
+                            'تمت إعادة ضبط التسميع من أول كلمة في الصفحة.',
+                          ),
                           duration: Duration(seconds: 2),
                           behavior: SnackBarBehavior.floating,
                         ),
@@ -2516,23 +2862,33 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                   ),
                   const SizedBox(width: 2),
 
-                  // زر التسميع الوحيد في هذه الشاشة هو زر الأعلى
-                  // («التسميع» / «إيقاف التسميع»)؛ حُذف من هذا
-                  // الشريط السفلي زر «تسميع صوتي» وزر «نمط مسبار»
-                  // نهائياً (ديسمبر 2026 بطلب سالم)، ويبقى «نمط
-                  // مسبار» خياراً صريحاً فقط في رسالة الخطأ عند
-                  // تعذر الصوت.
+                  // زرّا التسميع في الأعلى فقط: «أوف لاين»
+                  // الأساسي و«أون لاين» المستقل؛ لا زر تسميع
+                  // في هذا الشريط السفلي.
 
                   // 2. Progressive Ayah Reveal (كشف تدريجي للآيات)
                   ElevatedButton.icon(
                     style: ElevatedButton.styleFrom(
                       backgroundColor: goldCol,
-                      foregroundColor: isDark ? AndalusianPalette.darkBg : Colors.white,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                      foregroundColor: isDark
+                          ? AndalusianPalette.darkBg
+                          : Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 6,
+                      ),
                     ),
                     icon: const Icon(Icons.arrow_downward_rounded, size: 15),
-                    label: const Text('كشف آية', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
+                    label: const Text(
+                      'كشف آية',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 11,
+                      ),
+                    ),
                     onPressed: () => _revealNextAyah(pageAyahs),
                   ),
                   const SizedBox(width: 4),
@@ -2541,7 +2897,10 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                   TextButton.icon(
                     style: TextButton.styleFrom(
                       foregroundColor: goldCol,
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 4,
+                      ),
                     ),
                     icon: const Icon(Icons.lightbulb_rounded, size: 15),
                     label: const Text('تلميح', style: TextStyle(fontSize: 11)),
@@ -2553,7 +2912,10 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                   TextButton.icon(
                     style: TextButton.styleFrom(
                       foregroundColor: textCol,
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 4,
+                      ),
                     ),
                     icon: Icon(
                       _currentWordIndex >= _currentPageTokens.length
@@ -2562,7 +2924,9 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                       size: 15,
                     ),
                     label: Text(
-                      _currentWordIndex >= _currentPageTokens.length ? 'إخفاء' : 'إظهار',
+                      _currentWordIndex >= _currentPageTokens.length
+                          ? 'إخفاء'
+                          : 'إظهار',
                       style: const TextStyle(fontSize: 11),
                     ),
                     onPressed: () {
@@ -2591,11 +2955,21 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
 
   Widget _buildMisbarQuizCard(List<Ayah> pageAyahs, QuranData data) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final cardBg = isDark ? AndalusianPalette.darkSurface : AndalusianPalette.lightSurface;
-    final borderCol = isDark ? AndalusianPalette.darkPrimary : AndalusianPalette.lightBorder;
-    final goldCol = isDark ? AndalusianPalette.darkAccentGold : AndalusianPalette.lightAccentGold;
-    final textCol = isDark ? AndalusianPalette.darkTextPrimary : AndalusianPalette.lightTextPrimary;
-    final subTextCol = isDark ? AndalusianPalette.darkTextSecondary : AndalusianPalette.lightTextSecondary;
+    final cardBg = isDark
+        ? AndalusianPalette.darkSurface
+        : AndalusianPalette.lightSurface;
+    final borderCol = isDark
+        ? AndalusianPalette.darkPrimary
+        : AndalusianPalette.lightBorder;
+    final goldCol = isDark
+        ? AndalusianPalette.darkAccentGold
+        : AndalusianPalette.lightAccentGold;
+    final textCol = isDark
+        ? AndalusianPalette.darkTextPrimary
+        : AndalusianPalette.lightTextPrimary;
+    final subTextCol = isDark
+        ? AndalusianPalette.darkTextSecondary
+        : AndalusianPalette.lightTextSecondary;
 
     final question = _currentMisbarQuestion;
     if (question == null) {
@@ -2607,17 +2981,30 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
           borderRadius: BorderRadius.circular(20),
           border: Border.all(color: goldCol, width: 1.2),
           boxShadow: const [
-            BoxShadow(color: Colors.black26, blurRadius: 8, offset: Offset(0, 3)),
+            BoxShadow(
+              color: Colors.black26,
+              blurRadius: 8,
+              offset: Offset(0, 3),
+            ),
           ],
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.check_circle_rounded, color: Color(0xFF2E7D32), size: 20),
+            const Icon(
+              Icons.check_circle_rounded,
+              color: Color(0xFF2E7D32),
+              size: 20,
+            ),
             const SizedBox(width: 8),
             Text(
               'ما شاء الله! كُشفت جميع كلمات هذه الصفحة.',
-              style: TextStyle(fontFamily: 'Amiri', fontWeight: FontWeight.bold, color: textCol, fontSize: 13),
+              style: TextStyle(
+                fontFamily: 'Amiri',
+                fontWeight: FontWeight.bold,
+                color: textCol,
+                fontSize: 13,
+              ),
             ),
             const SizedBox(width: 8),
             TextButton(
@@ -2639,7 +3026,11 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
           borderRadius: BorderRadius.circular(22),
           border: Border.all(color: goldCol, width: 1.5),
           boxShadow: const [
-            BoxShadow(color: Colors.black26, blurRadius: 12, offset: Offset(0, 4)),
+            BoxShadow(
+              color: Colors.black26,
+              blurRadius: 12,
+              offset: Offset(0, 4),
+            ),
           ],
         ),
         child: Column(
@@ -2650,7 +3041,10 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
             Row(
               children: [
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
                   decoration: BoxDecoration(
                     color: goldCol.withValues(alpha: 0.18),
                     borderRadius: BorderRadius.circular(10),
@@ -2663,7 +3057,11 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                       const SizedBox(width: 4),
                       Text(
                         'نمط مسبار',
-                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: goldCol),
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                          color: goldCol,
+                        ),
                       ),
                     ],
                   ),
@@ -2694,7 +3092,9 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
               decoration: BoxDecoration(
-                color: isDark ? AndalusianPalette.darkModal : const Color(0xFFFAF7EE),
+                color: isDark
+                    ? AndalusianPalette.darkModal
+                    : const Color(0xFFFAF7EE),
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(color: borderCol.withValues(alpha: 0.4)),
               ),
@@ -2743,12 +3143,16 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                     btnBorder = const Color(0xFFE57373);
                     optTextColor = Colors.white;
                   } else {
-                    btnBg = isDark ? AndalusianPalette.darkModal : const Color(0xFFF5F0E6);
+                    btnBg = isDark
+                        ? AndalusianPalette.darkModal
+                        : const Color(0xFFF5F0E6);
                     btnBorder = borderCol.withValues(alpha: 0.3);
                     optTextColor = subTextCol;
                   }
                 } else {
-                  btnBg = isDark ? AndalusianPalette.darkModal : const Color(0xFFFAF7EE);
+                  btnBg = isDark
+                      ? AndalusianPalette.darkModal
+                      : const Color(0xFFFAF7EE);
                   btnBorder = borderCol.withValues(alpha: 0.7);
                   optTextColor = textCol;
                 }
@@ -2757,12 +3161,20 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                   borderRadius: BorderRadius.circular(12),
                   onTap: isAnswered
                       ? null
-                      : () => _handleMisbarOptionSelected(opt, idx, pageAyahs, data),
+                      : () => _handleMisbarOptionSelected(
+                          opt,
+                          idx,
+                          pageAyahs,
+                          data,
+                        ),
                   child: Container(
                     decoration: BoxDecoration(
                       color: btnBg,
                       borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: btnBorder, width: isSelected ? 1.8 : 1.0),
+                      border: Border.all(
+                        color: btnBorder,
+                        width: isSelected ? 1.8 : 1.0,
+                      ),
                     ),
                     alignment: Alignment.center,
                     child: Text(
@@ -2781,23 +3193,41 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
             ),
             const SizedBox(height: 6),
 
-            // Bottom Actions: Hint, Skip, and try online voice later
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            // Bottom Actions: hint, both explicit voice buttons, skip.
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              spacing: 4,
+              runSpacing: 2,
               children: [
                 TextButton.icon(
-                  style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2)),
-                  icon: Icon(Icons.lightbulb_outline_rounded, size: 15, color: goldCol),
-                  label: Text('تلميح (أول حرف)', style: TextStyle(fontSize: 11, color: goldCol)),
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
+                  ),
+                  icon: Icon(
+                    Icons.lightbulb_outline_rounded,
+                    size: 15,
+                    color: goldCol,
+                  ),
+                  label: Text(
+                    'تلميح',
+                    style: TextStyle(fontSize: 11, color: goldCol),
+                  ),
                   onPressed: () {
-                    final firstChar = question.targetWord.isNotEmpty ? question.targetWord[0] : '';
+                    final firstChar = question.targetWord.isNotEmpty
+                        ? question.targetWord[0]
+                        : '';
                     setState(() {
                       _hintedWordIndex = _currentWordIndex;
                     });
                     ScaffoldMessenger.of(context).hideCurrentSnackBar();
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
-                        content: Text('تلميح للكلمة التالية: تبدأ بحرف "$firstChar"'),
+                        content: Text(
+                          'تلميح للكلمة التالية: تبدأ بحرف "$firstChar"',
+                        ),
                         duration: const Duration(seconds: 2),
                         behavior: SnackBarBehavior.floating,
                       ),
@@ -2805,15 +3235,65 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                   },
                 ),
                 TextButton.icon(
-                  style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2)),
-                  icon: Icon(Icons.wifi_rounded, size: 15, color: goldCol),
-                  label: Text('جرّب أونلاين', style: TextStyle(fontSize: 11, color: goldCol)),
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
+                  ),
+                  icon: const Icon(
+                    Icons.wifi_off_rounded,
+                    size: 15,
+                    color: Color(0xFF2E7D32),
+                  ),
+                  label: const Text(
+                    'أوف لاين',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: Color(0xFF2E7D32),
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  onPressed: () => _tryOfflineVoice(pageAyahs),
+                ),
+                TextButton.icon(
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
+                  ),
+                  icon: const Icon(
+                    Icons.wifi_rounded,
+                    size: 15,
+                    color: Color(0xFF1565C0),
+                  ),
+                  label: const Text(
+                    'أون لاين',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: Color(0xFF1565C0),
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
                   onPressed: () => _tryOnlineVoice(pageAyahs),
                 ),
                 TextButton.icon(
-                  style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2)),
-                  icon: Icon(Icons.skip_next_rounded, size: 15, color: subTextCol),
-                  label: Text('تخطي الكلمة', style: TextStyle(fontSize: 11, color: subTextCol)),
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
+                  ),
+                  icon: Icon(
+                    Icons.skip_next_rounded,
+                    size: 15,
+                    color: subTextCol,
+                  ),
+                  label: Text(
+                    'تخطي',
+                    style: TextStyle(fontSize: 11, color: subTextCol),
+                  ),
                   onPressed: () {
                     _advanceRecitation(1);
                     _loadNextMisbarQuestion(pageAyahs, data);
@@ -2835,28 +3315,42 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
       stream: _audioPlayer.playerStateStream,
       builder: (context, snapshot) {
         final playerState = snapshot.data;
-        final processingState = playerState?.processingState ?? ProcessingState.idle;
+        final processingState =
+            playerState?.processingState ?? ProcessingState.idle;
         final isPlaying = playerState?.playing ?? false;
-        final isBuffering = _isLoadingAudio ||
+        final isBuffering =
+            _isLoadingAudio ||
             processingState == ProcessingState.loading ||
             processingState == ProcessingState.buffering;
         final isCompleted = processingState == ProcessingState.completed;
 
-        final isAudioActive = processingState != ProcessingState.idle && !isCompleted;
+        final isAudioActive =
+            processingState != ProcessingState.idle && !isCompleted;
 
         // If audio is active (playing/paused), show dynamic floating control pill
         if (isAudioActive) {
-          final activeAyah = (_currentPlayingAyahIndex != null &&
+          final activeAyah =
+              (_currentPlayingAyahIndex != null &&
                   _currentPlayingAyahIndex! < ayahs.length)
               ? ayahs[_currentPlayingAyahIndex!]
               : null;
 
           final isDark = Theme.of(context).brightness == Brightness.dark;
-          final pillBg = isDark ? AndalusianPalette.darkSurface : AndalusianPalette.lightSurface;
-          final borderCol = isDark ? AndalusianPalette.darkPrimary : AndalusianPalette.lightBorder;
-          final goldCol = isDark ? AndalusianPalette.darkAccentGold : AndalusianPalette.lightAccentGold;
-          final textCol = isDark ? AndalusianPalette.darkTextPrimary : AndalusianPalette.lightTextPrimary;
-          final subTextCol = isDark ? AndalusianPalette.darkTextSecondary : AndalusianPalette.lightTextSecondary;
+          final pillBg = isDark
+              ? AndalusianPalette.darkSurface
+              : AndalusianPalette.lightSurface;
+          final borderCol = isDark
+              ? AndalusianPalette.darkPrimary
+              : AndalusianPalette.lightBorder;
+          final goldCol = isDark
+              ? AndalusianPalette.darkAccentGold
+              : AndalusianPalette.lightAccentGold;
+          final textCol = isDark
+              ? AndalusianPalette.darkTextPrimary
+              : AndalusianPalette.lightTextPrimary;
+          final subTextCol = isDark
+              ? AndalusianPalette.darkTextSecondary
+              : AndalusianPalette.lightTextSecondary;
 
           return Directionality(
             textDirection: TextDirection.rtl,
@@ -2931,7 +3425,10 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                   if (_stopAfterAyahNumber != null) ...[
                     const SizedBox(width: 6),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
                       decoration: BoxDecoration(
                         color: Colors.redAccent.withValues(alpha: 0.85),
                         borderRadius: BorderRadius.circular(8),
@@ -2939,9 +3436,16 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                       child: const Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(Icons.stop_circle, size: 11, color: Colors.white),
+                          Icon(
+                            Icons.stop_circle,
+                            size: 11,
+                            color: Colors.white,
+                          ),
                           SizedBox(width: 2),
-                          Text('حد التوقف', style: TextStyle(color: Colors.white, fontSize: 10)),
+                          Text(
+                            'حد التوقف',
+                            style: TextStyle(color: Colors.white, fontSize: 10),
+                          ),
                         ],
                       ),
                     ),
@@ -2949,7 +3453,11 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                   const SizedBox(width: 4),
                   IconButton(
                     tooltip: 'إيقاف',
-                    icon: Icon(Icons.stop_circle_outlined, color: subTextCol, size: 22),
+                    icon: Icon(
+                      Icons.stop_circle_outlined,
+                      color: subTextCol,
+                      size: 22,
+                    ),
                     onPressed: _stopAudio,
                   ),
                 ],
@@ -2960,10 +3468,18 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
 
         // When audio is stopped/idle: floating bar with Play + Download/Offline state
         final isDark = Theme.of(context).brightness == Brightness.dark;
-        final fabBg = isDark ? AndalusianPalette.darkSurface : AndalusianPalette.lightSurface;
-        final fabBorder = isDark ? AndalusianPalette.darkPrimary : AndalusianPalette.lightBorder;
-        final goldCol = isDark ? AndalusianPalette.darkAccentGold : AndalusianPalette.lightAccentGold;
-        final textCol = isDark ? AndalusianPalette.darkTextPrimary : AndalusianPalette.lightTextPrimary;
+        final fabBg = isDark
+            ? AndalusianPalette.darkSurface
+            : AndalusianPalette.lightSurface;
+        final fabBorder = isDark
+            ? AndalusianPalette.darkPrimary
+            : AndalusianPalette.lightBorder;
+        final goldCol = isDark
+            ? AndalusianPalette.darkAccentGold
+            : AndalusianPalette.lightAccentGold;
+        final textCol = isDark
+            ? AndalusianPalette.darkTextPrimary
+            : AndalusianPalette.lightTextPrimary;
 
         return Directionality(
           textDirection: TextDirection.rtl,
@@ -2989,11 +3505,7 @@ class _QuranPageScreenState extends ConsumerState<QuranPageScreen> {
                           color: goldCol,
                         ),
                       )
-                    : Icon(
-                        Icons.play_arrow_rounded,
-                        color: goldCol,
-                        size: 26,
-                      ),
+                    : Icon(Icons.play_arrow_rounded, color: goldCol, size: 26),
                 label: Text(
                   'تلاوة الصفحة ${toArabicDigits(_currentPage)} (العفاسي)',
                   style: TextStyle(
@@ -3038,12 +3550,24 @@ class _MushafPageFrame extends StatelessWidget {
         : '';
     final juzNumber = ayahs.isNotEmpty ? ayahs.first.juz : 1;
 
-    final frameBg = isDark ? AndalusianPalette.darkSurface : const Color(0xFFFDFBF7);
-    final outerBorder = isDark ? AndalusianPalette.darkPrimary : const Color(0xFFC5A059);
-    final innerBorder = isDark ? AndalusianPalette.darkBorder : const Color(0xFFE5D4A3);
-    final dividerCol = isDark ? AndalusianPalette.darkBorder : const Color(0xFFE5D4A3);
-    final headerCol = isDark ? AndalusianPalette.darkAccentGold : const Color(0xFF156575);
-    final juzCol = isDark ? AndalusianPalette.darkTextSecondary : const Color(0xFF8C6D37);
+    final frameBg = isDark
+        ? AndalusianPalette.darkSurface
+        : const Color(0xFFFDFBF7);
+    final outerBorder = isDark
+        ? AndalusianPalette.darkPrimary
+        : const Color(0xFFC5A059);
+    final innerBorder = isDark
+        ? AndalusianPalette.darkBorder
+        : const Color(0xFFE5D4A3);
+    final dividerCol = isDark
+        ? AndalusianPalette.darkBorder
+        : const Color(0xFFE5D4A3);
+    final headerCol = isDark
+        ? AndalusianPalette.darkAccentGold
+        : const Color(0xFF156575);
+    final juzCol = isDark
+        ? AndalusianPalette.darkTextSecondary
+        : const Color(0xFF8C6D37);
 
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
@@ -3088,7 +3612,12 @@ class _MushafPageFrame extends StatelessWidget {
     );
   }
 
-  Widget _buildTopHeader(String surahName, int juzNumber, Color headerCol, Color juzCol) {
+  Widget _buildTopHeader(
+    String surahName,
+    int juzNumber,
+    Color headerCol,
+    Color juzCol,
+  ) {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
@@ -3256,7 +3785,8 @@ class _PageContent extends ConsumerWidget {
                             _buildRecitationAyahMarkerWidget(
                               ayah: ayah,
                               isActive: activeAyahNumber == ayah.number,
-                              isStopBoundary: stopAfterAyahNumber == ayah.number,
+                              isStopBoundary:
+                                  stopAfterAyahNumber == ayah.number,
                               isDark: isDark,
                             ),
                           ],
@@ -3272,14 +3802,18 @@ class _PageContent extends ConsumerWidget {
                             _buildAyahTextSpan(
                               ayah: ayah,
                               isActive: activeAyahNumber == ayah.number,
-                              isBookmarked: bookmarks.any((b) => b.ayahNumber == ayah.number),
-                              isStopBoundary: stopAfterAyahNumber == ayah.number,
+                              isBookmarked: bookmarks.any(
+                                (b) => b.ayahNumber == ayah.number,
+                              ),
+                              isStopBoundary:
+                                  stopAfterAyahNumber == ayah.number,
                               isDark: isDark,
                             ),
                             _buildMarkerTextSpan(
                               ayah: ayah,
                               isActive: activeAyahNumber == ayah.number,
-                              isStopBoundary: stopAfterAyahNumber == ayah.number,
+                              isStopBoundary:
+                                  stopAfterAyahNumber == ayah.number,
                               isDark: isDark,
                             ),
                           ],
@@ -3307,7 +3841,9 @@ class _PageContent extends ConsumerWidget {
     required Surah surah,
     required bool isDark,
   }) {
-    final tokens = pageTokens.where((t) => t.ayah.number == ayah.number).toList();
+    final tokens = pageTokens
+        .where((t) => t.ayah.number == ayah.number)
+        .toList();
     final widgets = <Widget>[];
 
     for (final token in tokens) {
@@ -3325,7 +3861,9 @@ class _PageContent extends ConsumerWidget {
         displayWord = token.rawWord;
         textColor = isMistake
             ? const Color(0xFFD32F2F)
-            : (isDark ? AndalusianPalette.darkTextPrimary : const Color(0xFF16222C));
+            : (isDark
+                  ? AndalusianPalette.darkTextPrimary
+                  : const Color(0xFF16222C));
         bgColor = isMistake
             ? const Color(0xFFFFCDD2).withValues(alpha: isDark ? 0.35 : 0.6)
             : Colors.transparent;
@@ -3339,7 +3877,9 @@ class _PageContent extends ConsumerWidget {
         } else {
           displayWord = '••••';
         }
-        textColor = isDark ? AndalusianPalette.darkAccentGold : const Color(0xFF8C6D37);
+        textColor = isDark
+            ? AndalusianPalette.darkAccentGold
+            : const Color(0xFF8C6D37);
         bgColor = isDark
             ? AndalusianPalette.darkModal
             : const Color(0xFFFFF8E1);
@@ -3396,7 +3936,9 @@ class _PageContent extends ConsumerWidget {
                 fontSize: 22,
                 height: 1.6,
                 color: textColor,
-                fontWeight: (isActive || isMistake) ? FontWeight.bold : FontWeight.normal,
+                fontWeight: (isActive || isMistake)
+                    ? FontWeight.bold
+                    : FontWeight.normal,
               ),
             ),
           ),
@@ -3424,8 +3966,12 @@ class _PageContent extends ConsumerWidget {
           color: isStopBoundary
               ? Colors.redAccent
               : (isActive
-                  ? (isDark ? AndalusianPalette.darkAccentGold : const Color(0xFF0B3D2E))
-                  : (isDark ? AndalusianPalette.darkAccentGold : const Color(0xFF8C6D37))),
+                    ? (isDark
+                          ? AndalusianPalette.darkAccentGold
+                          : const Color(0xFF0B3D2E))
+                    : (isDark
+                          ? AndalusianPalette.darkAccentGold
+                          : const Color(0xFF8C6D37))),
           fontWeight: FontWeight.bold,
         ),
       ),
@@ -3456,7 +4002,9 @@ class _PageContent extends ConsumerWidget {
         fontFamily: 'Uthmani',
         fontSize: 22,
         height: 2.1,
-        color: isDark ? AndalusianPalette.darkTextPrimary : const Color(0xFF16222C),
+        color: isDark
+            ? AndalusianPalette.darkTextPrimary
+            : const Color(0xFF16222C),
         backgroundColor: bg,
       ),
       recognizer: TapGestureRecognizer()..onTap = () => onAyahTap(ayah),
@@ -3472,8 +4020,12 @@ class _PageContent extends ConsumerWidget {
     final markerColor = isStopBoundary
         ? Colors.red[700]!
         : (isActive
-            ? (isDark ? AndalusianPalette.darkPrimary : const Color(0xFF2E7D32))
-            : (isDark ? AndalusianPalette.darkAccentGold : const Color(0xFF9A7B38)));
+              ? (isDark
+                    ? AndalusianPalette.darkPrimary
+                    : const Color(0xFF2E7D32))
+              : (isDark
+                    ? AndalusianPalette.darkAccentGold
+                    : const Color(0xFF9A7B38)));
 
     return TextSpan(
       children: [
@@ -3487,18 +4039,17 @@ class _PageContent extends ConsumerWidget {
             backgroundColor: isStopBoundary
                 ? const Color(0xFFFFCDD2).withValues(alpha: isDark ? 0.35 : 0.6)
                 : (isActive
-                    ? (isDark
-                        ? AndalusianPalette.darkPrimary.withValues(alpha: 0.35)
-                        : const Color(0xFFC8E6C9).withValues(alpha: 0.7))
-                    : null),
+                      ? (isDark
+                            ? AndalusianPalette.darkPrimary.withValues(
+                                alpha: 0.35,
+                              )
+                            : const Color(0xFFC8E6C9).withValues(alpha: 0.7))
+                      : null),
           ),
           recognizer: TapGestureRecognizer()..onTap = () => onAyahTap(ayah),
         ),
         if (isStopBoundary)
-          const TextSpan(
-            text: '🛑 ',
-            style: TextStyle(fontSize: 13),
-          ),
+          const TextSpan(text: '🛑 ', style: TextStyle(fontSize: 13)),
       ],
     );
   }
@@ -3524,7 +4075,9 @@ class _SurahBanner extends StatelessWidget {
         color: isDark ? AndalusianPalette.darkModal : const Color(0xFFF7F2E4),
         borderRadius: BorderRadius.circular(8),
         border: Border.all(
-          color: isDark ? AndalusianPalette.darkPrimary : const Color(0xFFC5A059),
+          color: isDark
+              ? AndalusianPalette.darkPrimary
+              : const Color(0xFFC5A059),
           width: 1.5,
         ),
         boxShadow: const [
@@ -3544,7 +4097,9 @@ class _SurahBanner extends StatelessWidget {
               fontFamily: 'Uthmani',
               fontSize: 20,
               fontWeight: FontWeight.bold,
-              color: isDark ? AndalusianPalette.darkAccentGold : const Color(0xFF156575),
+              color: isDark
+                  ? AndalusianPalette.darkAccentGold
+                  : const Color(0xFF156575),
             ),
           ),
           const SizedBox(height: 2),
@@ -3558,7 +4113,9 @@ class _SurahBanner extends StatelessWidget {
                 style: TextStyle(
                   fontFamily: 'Amiri',
                   fontSize: 12,
-                  color: isDark ? AndalusianPalette.darkTextSecondary : const Color(0xFF8C6D37),
+                  color: isDark
+                      ? AndalusianPalette.darkTextSecondary
+                      : const Color(0xFF8C6D37),
                   fontWeight: FontWeight.w600,
                 ),
               ),
@@ -3592,7 +4149,9 @@ class _BismillahBanner extends StatelessWidget {
           style: TextStyle(
             fontFamily: 'Uthmani',
             fontSize: 21,
-            color: isDark ? AndalusianPalette.darkTextPrimary : const Color(0xFF16222C),
+            color: isDark
+                ? AndalusianPalette.darkTextPrimary
+                : const Color(0xFF16222C),
             height: 1.6,
           ),
         ),
@@ -3677,8 +4236,9 @@ class _PageDownloadFloatingButtonState
   }
 
   Future<void> _checkStatus() async {
-    final offline =
-        await QuranAudioService.instance.isSurahAyahsOffline(widget.surahAyahs);
+    final offline = await QuranAudioService.instance.isSurahAyahsOffline(
+      widget.surahAyahs,
+    );
     if (mounted) setState(() => _isOffline = offline);
   }
 
@@ -3702,7 +4262,9 @@ class _PageDownloadFloatingButtonState
         });
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('تم تنزيل تلاوة ${widget.surahLabel} كاملة للاستماع أوفلاين'),
+            content: Text(
+              'تم تنزيل تلاوة ${widget.surahLabel} كاملة للاستماع أوفلاين',
+            ),
             backgroundColor: const Color(0xFF0B3D2E),
             duration: const Duration(seconds: 2),
           ),
@@ -3746,7 +4308,9 @@ class _PageDownloadFloatingButtonState
         onPressed: () {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text('تلاوة ${widget.surahLabel} محملة بالكامل وتعمل بدون إنترنت'),
+              content: Text(
+                'تلاوة ${widget.surahLabel} محملة بالكامل وتعمل بدون إنترنت',
+              ),
               duration: const Duration(seconds: 2),
             ),
           );
@@ -3804,8 +4368,9 @@ class _PageDownloadActionState extends State<_PageDownloadAction> {
   }
 
   Future<void> _checkStatus() async {
-    final offline =
-        await QuranAudioService.instance.isSurahAyahsOffline(widget.surahAyahs);
+    final offline = await QuranAudioService.instance.isSurahAyahsOffline(
+      widget.surahAyahs,
+    );
     if (mounted) setState(() => _isOffline = offline);
   }
 
@@ -3829,7 +4394,9 @@ class _PageDownloadActionState extends State<_PageDownloadAction> {
         });
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('تم تنزيل تلاوة ${widget.surahLabel} كاملة للاستماع أوفلاين'),
+            content: Text(
+              'تم تنزيل تلاوة ${widget.surahLabel} كاملة للاستماع أوفلاين',
+            ),
             backgroundColor: const Color(0xFF0B3D2E),
             duration: const Duration(seconds: 2),
           ),
@@ -3884,7 +4451,9 @@ class _PageDownloadActionState extends State<_PageDownloadAction> {
         onPressed: () {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text('تلاوة ${widget.surahLabel} محملة بالكامل وتعمل بدون إنترنت'),
+              content: Text(
+                'تلاوة ${widget.surahLabel} محملة بالكامل وتعمل بدون إنترنت',
+              ),
               duration: const Duration(seconds: 2),
             ),
           );
@@ -3902,4 +4471,3 @@ class _PageDownloadActionState extends State<_PageDownloadAction> {
 
 /// Alias for QuranPageScreen to support both naming conventions seamlessly.
 typedef QuranReadingScreen = QuranPageScreen;
-

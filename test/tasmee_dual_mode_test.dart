@@ -140,7 +140,7 @@ void main() {
     TasmeeSpeech.hasInternetOverride = null;
   });
 
-  group('Tasmee offline-first + immediate Masbar (online only later)', () {
+  group('Tasmee explicit offline/online buttons + immediate Masbar', () {
     late DualFakeRecognizer fake;
     late TasmeeListener listener;
     late TasmeeSessionController controller;
@@ -162,13 +162,16 @@ void main() {
       return controller;
     }
 
-    Future<void> startSession() async {
+    Future<void> startSession({
+      TasmeeSpeechMode mode = TasmeeSpeechMode.offlineOnly,
+    }) async {
       await controller.startSession(
         ayahs: [_ayah1, _ayah2],
         quranData: _quranData,
         surahNumber: 1,
         surahName: 'الفاتحة',
         startsWithBasmala: false,
+        mode: mode,
       );
     }
 
@@ -212,8 +215,7 @@ void main() {
         failOnlineWith: 'error_network',
       );
       makeController(fake);
-      await controller.changeMode(TasmeeSpeechMode.onlineOnly);
-      await startSession();
+      await startSession(mode: TasmeeSpeechMode.onlineOnly);
 
       // الوضع الأونلاين الصريح فشل: مسبار فوراً دون رجوع تلقائي.
       expect(fake.listenAttempts, [false]);
@@ -227,7 +229,7 @@ void main() {
       expect(controller.isListening, isTrue);
     });
 
-    test('both modes fail -> Masbar stays, dual error only on online retry',
+    test('both explicit buttons fail -> Masbar stays with online notice',
         () async {
       TasmeeSpeech.hasInternetOverride = () async => true;
       fake = DualFakeRecognizer(
@@ -243,19 +245,19 @@ void main() {
       expect(controller.useMisbar, isTrue);
       expect(controller.errorMessage, isNull);
 
-      // تجربة الأونلاين الصريحة من مسبار تفشل أيضاً: تبقى
-      // الجلسة في مسبار، مع رسالة الفشل المزدوج التي تسمّي
-      // الحلين، لا مهلة 8 ثوانٍ.
+      // زر الأون لاين الصريح من مسبار يفشل أيضاً: تبقى
+      // الجلسة في مسبار مع إشعار يوجّه إلى زر الأوف لاين،
+      // لا شاشة خطأ ولا مهلة 8 ثوانٍ.
       final onlineOk = await controller.tryOnlineVoice();
       expect(onlineOk, isFalse);
       expect(fake.listenAttempts, [true, false]);
       expect(controller.useMisbar, isTrue);
       expect(controller.phase, TasmeeSessionPhase.active);
-      expect(controller.lastVoiceFailure, TasmeeStartFailure.dualModeFailed);
-      expect(controller.errorMessage, contains('دون إنترنت'));
-      expect(controller.errorMessage, contains('أونلاين'));
-      expect(controller.errorMessage, contains('الحزمة العربية'));
-      expect(controller.errorMessage, isNot(contains('8 ثوان')));
+      expect(controller.speechMode, TasmeeSpeechMode.onlineOnly);
+      expect(controller.errorMessage, isNull);
+      expect(controller.masbarNotice, contains('أون لاين'));
+      expect(controller.masbarNotice, contains('زر «أوف لاين»'));
+      expect(controller.masbarNotice, isNot(contains('8 ثوان')));
       expect(controller.isListening, isFalse);
     });
 
@@ -299,6 +301,80 @@ void main() {
       expect(fake.listenAttempts, [false]);
       expect(controller.errorMessage, isNull);
       expect(controller.listeningOnDevice, isFalse);
+    });
+
+    test('default session is offline button only, even with internet',
+        () async {
+      TasmeeSpeech.hasInternetOverride = () async => true;
+      fake = DualFakeRecognizer();
+      makeController(fake);
+      await startSession();
+
+      expect(controller.speechMode, TasmeeSpeechMode.offlineOnly);
+      expect(fake.listenAttempts, [true]);
+      expect(controller.listeningOnDevice, isTrue);
+      expect(controller.isListening, isTrue);
+    });
+
+    test('online button starts online without Arabic offline locale',
+        () async {
+      TasmeeSpeech.hasInternetOverride = () async => true;
+      fake = DualFakeRecognizer(
+        localesResult: const [TasmeeLocale('en-US')],
+      );
+      makeController(fake);
+      await startSession(mode: TasmeeSpeechMode.onlineOnly);
+
+      expect(controller.speechMode, TasmeeSpeechMode.onlineOnly);
+      expect(fake.listenAttempts, [false]);
+      expect(controller.useMisbar, isFalse);
+      expect(controller.listeningOnDevice, isFalse);
+      expect(controller.isListening, isTrue);
+    });
+
+    test('online button without internet -> Masbar, no listen attempt',
+        () async {
+      TasmeeSpeech.hasInternetOverride = () async => false;
+      fake = DualFakeRecognizer();
+      makeController(fake);
+      await startSession(mode: TasmeeSpeechMode.onlineOnly);
+
+      expect(fake.listenAttempts, isEmpty);
+      expect(controller.useMisbar, isTrue);
+      expect(controller.lastVoiceFailure, TasmeeStartFailure.noInternet);
+      expect(controller.masbarNotice, contains('زر «أوف لاين»'));
+
+      final offlineOk = await controller.tryOfflineVoice();
+      expect(offlineOk, isTrue);
+      expect(fake.listenAttempts, [true]);
+      expect(controller.speechMode, TasmeeSpeechMode.offlineOnly);
+      expect(controller.listeningOnDevice, isTrue);
+    });
+
+    test('pressing the other button switches mode and keeps session',
+        () async {
+      TasmeeSpeech.hasInternetOverride = () async => true;
+      fake = DualFakeRecognizer();
+      makeController(fake);
+      await startSession();
+      expect(fake.listenAttempts, [true]);
+
+      await controller.toggleVoice(mode: TasmeeSpeechMode.onlineOnly);
+      expect(fake.listenAttempts, [true, false]);
+      expect(controller.speechMode, TasmeeSpeechMode.onlineOnly);
+      expect(controller.listeningOnDevice, isFalse);
+      expect(controller.isListening, isTrue);
+
+      // ضغط الزر النشط نفسه يوقف الصوت فقط.
+      await controller.toggleVoice(mode: TasmeeSpeechMode.onlineOnly);
+      expect(controller.voiceEnabled, isFalse);
+      expect(controller.phase, TasmeeSessionPhase.active);
+
+      await controller.toggleVoice(mode: TasmeeSpeechMode.offlineOnly);
+      expect(fake.listenAttempts, [true, false, true]);
+      expect(controller.speechMode, TasmeeSpeechMode.offlineOnly);
+      expect(controller.listeningOnDevice, isTrue);
+      expect(controller.isListening, isTrue);
     });
 
     test('no Arabic locale and no internet -> Masbar, not the pack gate',

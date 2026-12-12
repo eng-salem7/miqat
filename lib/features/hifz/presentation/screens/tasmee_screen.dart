@@ -28,12 +28,10 @@ import 'package:miqat/services/misbar_recitation_service.dart';
 /// النهائية)، ويُنبَّه فوراً على الخطأ (صوت + اهتزاز + لافتة
 /// حمراء) في موضعه، وتُسجَّل الأخطاء في «أخطائي».
 ///
-/// يعمل التسميع الصوتي دون إنترنت أولاً (تصميم التسميع
-/// الأوفلاين بأسلوب مسبار القرآن): يُفحص الاستماع المحلي
-/// (onDevice: true، ‏ar-SA) فإن نجح يبدأ دون نت، وإن تعذّر
-/// ينتقل التسميع فوراً إلى «نمط مسبار» التفاعلي دون توقف
-/// ودون طلب إنترنت، ويمكن من داخل مسبار تجربة الصوت أونلاين
-/// لاحقاً كخيار صريح. لا شاشة خطأ عامة توقف الجلسة.
+/// للتسميع زرّان صريحان: «أوف لاين» الأساسي والافتراضي،
+/// و«أون لاين» زر آخر مستقل. لا انتقال تلقائياً بينهما؛ إن
+/// تعذّر الوضع المضغوط ينتقل التسميع فوراً إلى «نمط مسبار»
+/// التفاعلي دون توقف، ويستطيع المستخدم ضغط الزر الآخر.
 class TasmeeScreen extends ConsumerStatefulWidget {
   const TasmeeScreen({
     super.key,
@@ -74,26 +72,25 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
   @override
   void initState() {
     super.initState();
-    _listener = TasmeeListener(
-      recognizer: SpeechToTextRecognizer(),
-    );
+    _listener = TasmeeListener(recognizer: SpeechToTextRecognizer());
     _controller = TasmeeSessionController(
       listener: _listener,
       onMistake: _logMistake,
       onErrorAlert: _playErrorAlert,
     );
-    _scope =
-        widget.juzNumber != null ? _TasmeeScope.juz : _TasmeeScope.surah;
+    _scope = widget.juzNumber != null ? _TasmeeScope.juz : _TasmeeScope.surah;
     _selectedSurah = widget.surahNumber.clamp(1, 114);
     _selectedJuz = widget.juzNumber?.clamp(1, 30) ?? 1;
     _fromAyah = widget.fromAyah ?? 1;
     _toAyah = widget.toAyah ?? 7;
 
     _beepPlayer = AudioPlayer();
-    unawaited(_beepPlayer
-        .setAsset('assets/audio/tasmee_error.wav')
-        .then((_) => _beepReady = true)
-        .catchError((_) => false));
+    unawaited(
+      _beepPlayer
+          .setAsset('assets/audio/tasmee_error.wav')
+          .then((_) => _beepReady = true)
+          .catchError((_) => false),
+    );
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _controller.initialize();
@@ -105,10 +102,12 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
   void _playErrorAlert() {
     HapticFeedback.heavyImpact();
     if (!_beepReady) return;
-    unawaited(_beepPlayer
-        .seek(Duration.zero)
-        .then((_) => _beepPlayer.play())
-        .catchError((_) => false));
+    unawaited(
+      _beepPlayer
+          .seek(Duration.zero)
+          .then((_) => _beepPlayer.play())
+          .catchError((_) => false),
+    );
   }
 
   Future<void> _logMistake({
@@ -157,10 +156,14 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
     return surah.ayahs.sublist(from - 1, to);
   }
 
-  Future<void> _startSession(QuranData data) async {
+  Future<void> _startSession(
+    QuranData data, {
+    TasmeeSpeechMode mode = TasmeeSpeechMode.offlineOnly,
+  }) async {
     final ayahs = _buildAyahs(data);
     if (ayahs.isEmpty) return;
-    final startsWithBasmala = ayahs.first.numberInSurah == 1 &&
+    final startsWithBasmala =
+        ayahs.first.numberInSurah == 1 &&
         data.surah(ayahs.first.surahNumber).basmala != null;
     await _controller.startSession(
       ayahs: ayahs,
@@ -172,6 +175,7 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
           ? 'الجزء ${toArabicDigits(_selectedJuz)}'
           : data.surah(_selectedSurah).name,
       startsWithBasmala: startsWithBasmala,
+      mode: mode,
     );
   }
 
@@ -195,8 +199,9 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final quranDataAsync = ref.watch(quranDataProvider);
     return Scaffold(
-      backgroundColor:
-          isDark ? AndalusianPalette.darkBg : const Color(0xFFFDFBF7),
+      backgroundColor: isDark
+          ? AndalusianPalette.darkBg
+          : const Color(0xFFFDFBF7),
       appBar: AppBar(
         title: const Text('التسميع بالصوت'),
         backgroundColor: const Color(0xFF0B3D2E),
@@ -214,7 +219,8 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
       ),
       body: quranDataAsync.when(
         loading: () => const Center(
-            child: CircularProgressIndicator(color: Color(0xFF0B3D2E))),
+          child: CircularProgressIndicator(color: Color(0xFF0B3D2E)),
+        ),
         error: (err, _) => Center(child: Text('خطأ في تحميل القرآن:\n$err')),
         data: (data) => ListenableBuilder(
           listenable: _controller,
@@ -284,7 +290,7 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
-                    'الحزمة العربية مثبّتة — التسميع الصوتي يعمل دون إنترنت',
+                    'الحزمة العربية مثبّتة — زر «أوف لاين» جاهز دون إنترنت',
                     style: TextStyle(
                       fontSize: 14,
                       height: 1.6,
@@ -353,7 +359,7 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
                     const SizedBox(width: 12),
                     Expanded(
                       child: Text(
-                        'الحزمة العربية غير مثبّتة — التسميع دون إنترنت لن يعمل حتى تنزّلها.',
+                        'الحزمة العربية غير مثبّتة — زر «أوف لاين» لن يعمل حتى تنزّلها، وزر «أون لاين» متاح بالإنترنت.',
                         style: TextStyle(
                           fontSize: 14,
                           height: 1.6,
@@ -387,7 +393,7 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'التنزيل يحتاج إنترنت مرة واحدة فقط، وبعده يعمل التسميع دون إنترنت تماماً.',
+                  'التنزيل يحتاج إنترنت مرة واحدة فقط، وبعده يعمل زر «أوف لاين» دون إنترنت تماماً.',
                   style: TextStyle(
                     fontSize: 12,
                     height: 1.6,
@@ -490,10 +496,7 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
                         Expanded(
                           child: Text(
                             steps[i],
-                            style: const TextStyle(
-                              fontSize: 13,
-                              height: 1.7,
-                            ),
+                            style: const TextStyle(fontSize: 13, height: 1.7),
                           ),
                         ),
                       ],
@@ -600,7 +603,8 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
               color: AndalusianPalette.heading(isDark).withAlpha(15),
               borderRadius: BorderRadius.circular(16),
               border: Border.all(
-                  color: AndalusianPalette.heading(isDark).withAlpha(40)),
+                color: AndalusianPalette.heading(isDark).withAlpha(40),
+              ),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -616,15 +620,17 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
                 ),
                 const SizedBox(height: 6),
                 const Text(
-                  'اختر سورة أو جزءاً أو نطاق آيات، ثم اضغط زر الميكروفون وابدأ القراءة من حفظك. الكلمة لا تظهر إلا بعد نطقها الصحيح، وإن أخطأت نبهك التطبيق في موضع الخطأ.',
+                  'اختر سورة أو جزءاً أو نطاق آيات، ثم اضغط «تسميع أوف لاين» أو «تسميع أون لاين» وابدأ القراءة من حفظك. الكلمة لا تظهر إلا بعد نطقها الصحيح، وإن أخطأت نبهك التطبيق في موضع الخطأ.',
                   style: TextStyle(fontSize: 13, height: 1.6),
                 ),
               ],
             ),
           ),
           const SizedBox(height: 20),
-          const Text('نطاق التسميع:',
-              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+          const Text(
+            'نطاق التسميع:',
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+          ),
           const SizedBox(height: 8),
           SegmentedButton<_TasmeeScope>(
             segments: const [
@@ -657,7 +663,8 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
                   DropdownMenuItem(
                     value: s.number,
                     child: Text(
-                        '${s.name} (${toArabicDigits(s.ayahs.length)} آية)'),
+                      '${s.name} (${toArabicDigits(s.ayahs.length)} آية)',
+                    ),
                   ),
               ],
               onChanged: (value) {
@@ -741,69 +748,83 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
           const SizedBox(height: 24),
           _buildPackStatusCard(),
           const SizedBox(height: 16),
-          const Text('وضع التعرف الصوتي:',
-              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+          const Text(
+            'ابدأ التسميع:',
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+          ),
           const SizedBox(height: 8),
-          SegmentedButton<TasmeeSpeechMode>(
-            segments: const [
-              ButtonSegment(
-                value: TasmeeSpeechMode.offlineOnly,
-                label: Text('دون إنترنت'),
-                icon: Icon(Icons.devices_rounded),
+          Row(
+            children: [
+              Expanded(
+                child: ElevatedButton.icon(
+                  icon: const Icon(Icons.wifi_off_rounded),
+                  label: const Text(
+                    'تسميع أوف لاين',
+                    style: TextStyle(
+                      fontFamily: 'Amiri',
+                      fontSize: 17,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF0B3D2E),
+                    foregroundColor: const Color(0xFFECE4D1),
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  onPressed: () =>
+                      _startSession(data, mode: TasmeeSpeechMode.offlineOnly),
+                ),
               ),
-              ButtonSegment(
-                value: TasmeeSpeechMode.auto,
-                label: Text('تلقائي'),
-                icon: Icon(Icons.auto_awesome_rounded),
-              ),
-              ButtonSegment(
-                value: TasmeeSpeechMode.onlineOnly,
-                label: Text('أونلاين'),
-                icon: Icon(Icons.wifi_rounded),
+              const SizedBox(width: 10),
+              Expanded(
+                child: OutlinedButton.icon(
+                  icon: const Icon(Icons.wifi_rounded),
+                  label: const Text(
+                    'تسميع أون لاين',
+                    style: TextStyle(
+                      fontFamily: 'Amiri',
+                      fontSize: 17,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFF1565C0),
+                    side: const BorderSide(
+                      color: Color(0xFF1565C0),
+                      width: 1.4,
+                    ),
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  onPressed: () =>
+                      _startSession(data, mode: TasmeeSpeechMode.onlineOnly),
+                ),
               ),
             ],
-            selected: {_controller.speechMode},
-            onSelectionChanged: (selected) {
-              _controller.changeMode(selected.first);
-            },
           ),
           const SizedBox(height: 8),
           Text(
-            _controller.speechMode.hint,
+            '«أوف لاين» هو الأساسي: يعمل دون إنترنت بعد تنزيل الحزمة العربية مرة واحدة، وصوتك يبقى على جهازك. «أون لاين» زر مستقل يحتاج إنترنت ويعمل حتى دون الحزمة. لا ينتقل التطبيق بينهما تلقائياً.',
             style: TextStyle(
-                fontSize: 12,
-                color: AndalusianPalette.textSecondary(isDark),
-                height: 1.6),
+              fontSize: 12,
+              color: AndalusianPalette.textSecondary(isDark),
+              height: 1.6,
+            ),
             textAlign: TextAlign.center,
           ),
           const SizedBox(height: 16),
-          ElevatedButton.icon(
-            icon: const Icon(Icons.mic_rounded),
-            label: const Text(
-              'ابدأ التسميع',
-              style: TextStyle(
-                fontFamily: 'Amiri',
-                fontSize: 19,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF0B3D2E),
-              foregroundColor: const Color(0xFFECE4D1),
-              padding: const EdgeInsets.symmetric(vertical: 14),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-            ),
-            onPressed: () => _startSession(data),
-          ),
-          const SizedBox(height: 16),
           Text(
-            'ملاحظات النطق والتجويد في التسميع آلية وقد تخطئ، ولا تغني عن القراءة على معلّم متقن. صوتك يُعالج على جهازك في وضع دون إنترنت، وعبر خدمة التعرف الصوتي عند الأونلاين. تحليل التجويد هنا بداية تدريجية فقط: قواعد نصية وزمنية بسيطة قابلة للقياس (طول المد والغنة تقديرياً من توقيت النتائج الجزئية)، وليس تحليلاً صوتياً كاملاً.',
+            'ملاحظات النطق والتجويد في التسميع آلية وقد تخطئ، ولا تغني عن القراءة على معلّم متقن. صوتك يُعالج على جهازك في وضع أوف لاين، وعبر خدمة التعرف الصوتي عند الأونلاين. تحليل التجويد هنا بداية تدريجية فقط: قواعد نصية وزمنية بسيطة قابلة للقياس (طول المد والغنة تقديرياً من توقيت النتائج الجزئية)، وليس تحليلاً صوتياً كاملاً.',
             style: TextStyle(
-                fontSize: 12,
-                color: AndalusianPalette.textSecondary(isDark),
-                height: 1.6),
+              fontSize: 12,
+              color: AndalusianPalette.textSecondary(isDark),
+              height: 1.6,
+            ),
             textAlign: TextAlign.center,
           ),
         ],
@@ -868,8 +889,9 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
                 Text(
                   'الآية الحالية: ${toArabicDigits(currentAyah.numberInSurah)} · صفحة ${toArabicDigits(currentAyah.page)}',
                   style: TextStyle(
-                      fontSize: 12,
-                      color: AndalusianPalette.textSecondary(isDark)),
+                    fontSize: 12,
+                    color: AndalusianPalette.textSecondary(isDark),
+                  ),
                 ),
               ],
             ],
@@ -880,22 +902,24 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
             margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: isDark
-                  ? const Color(0xFF3D0C0C)
-                  : const Color(0xFFFFEBEE),
+              color: isDark ? const Color(0xFF3D0C0C) : const Color(0xFFFFEBEE),
               borderRadius: BorderRadius.circular(12),
               border: Border.all(
-                  color: isDark
-                      ? const Color(0xFF7F1D1D)
-                      : const Color(0xFFFFCDD2)),
+                color: isDark
+                    ? const Color(0xFF7F1D1D)
+                    : const Color(0xFFFFCDD2),
+              ),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
                   children: [
-                    const Icon(Icons.error_outline_rounded,
-                        color: Color(0xFFD32F2F), size: 20),
+                    const Icon(
+                      Icons.error_outline_rounded,
+                      color: Color(0xFFD32F2F),
+                      size: 20,
+                    ),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
@@ -931,22 +955,23 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
             margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: isDark
-                  ? const Color(0xFF3A2E0A)
-                  : const Color(0xFFFFF8E1),
+              color: isDark ? const Color(0xFF3A2E0A) : const Color(0xFFFFF8E1),
               borderRadius: BorderRadius.circular(12),
               border: Border.all(
-                  color: isDark
-                      ? const Color(0xFF8C6D37)
-                      : const Color(0xFFFFE082)),
+                color: isDark
+                    ? const Color(0xFF8C6D37)
+                    : const Color(0xFFFFE082),
+              ),
             ),
             child: Row(
               children: [
-                Icon(Icons.help_outline_rounded,
-                    color: isDark
-                        ? AndalusianPalette.darkAccentGold
-                        : const Color(0xFF8C6D37),
-                    size: 20),
+                Icon(
+                  Icons.help_outline_rounded,
+                  color: isDark
+                      ? AndalusianPalette.darkAccentGold
+                      : const Color(0xFF8C6D37),
+                  size: 20,
+                ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
@@ -972,9 +997,7 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
             margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: isDark
-                  ? const Color(0xFF3D0C0C)
-                  : const Color(0xFFFFEBEE),
+              color: isDark ? const Color(0xFF3D0C0C) : const Color(0xFFFFEBEE),
               borderRadius: BorderRadius.circular(12),
               border: Border.all(color: const Color(0xFFD32F2F)),
             ),
@@ -984,8 +1007,11 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Icon(Icons.mic_off_rounded,
-                        color: Color(0xFFD32F2F), size: 20),
+                    const Icon(
+                      Icons.mic_off_rounded,
+                      color: Color(0xFFD32F2F),
+                      size: 20,
+                    ),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
@@ -1008,9 +1034,36 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
                   runSpacing: 8,
                   children: [
                     FilledButton.icon(
-                      icon: const Icon(Icons.refresh_rounded, size: 18),
-                      label: const Text('أعد المحاولة'),
+                      icon: Icon(
+                        c.speechMode.isOnline
+                            ? Icons.wifi_rounded
+                            : Icons.wifi_off_rounded,
+                        size: 18,
+                      ),
+                      label: Text(
+                        c.speechMode.isOnline
+                            ? 'إعادة أون لاين'
+                            : 'إعادة أوف لاين',
+                      ),
                       onPressed: () => _controller.retryVoice(),
+                    ),
+                    OutlinedButton.icon(
+                      icon: Icon(
+                        c.speechMode.isOnline
+                            ? Icons.wifi_off_rounded
+                            : Icons.wifi_rounded,
+                        size: 18,
+                      ),
+                      label: Text(
+                        c.speechMode.isOnline
+                            ? 'تسميع أوف لاين'
+                            : 'تسميع أون لاين',
+                      ),
+                      onPressed: () => _controller.retryVoice(
+                        mode: c.speechMode.isOnline
+                            ? TasmeeSpeechMode.offlineOnly
+                            : TasmeeSpeechMode.onlineOnly,
+                      ),
                     ),
                     OutlinedButton.icon(
                       icon: const Icon(Icons.quiz_rounded, size: 18),
@@ -1019,8 +1072,7 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
                     ),
                     if (c.lastVoiceFailure ==
                             TasmeeStartFailure.offlinePackMissing ||
-                        c.lastVoiceFailure ==
-                            TasmeeStartFailure.dualModeFailed)
+                        c.lastVoiceFailure == TasmeeStartFailure.dualModeFailed)
                       OutlinedButton.icon(
                         icon: const Icon(Icons.download_rounded, size: 18),
                         label: const Text('تنزيل الحزمة العربية'),
@@ -1040,9 +1092,7 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
             margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: isDark
-                  ? const Color(0xFF0B3D2E)
-                  : const Color(0xFFE8F5E9),
+              color: isDark ? const Color(0xFF0B3D2E) : const Color(0xFFE8F5E9),
               borderRadius: BorderRadius.circular(12),
               border: Border.all(color: const Color(0xFF2E7D32)),
             ),
@@ -1052,8 +1102,11 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Icon(Icons.quiz_rounded,
-                        color: Color(0xFF2E7D32), size: 20),
+                    const Icon(
+                      Icons.quiz_rounded,
+                      color: Color(0xFF2E7D32),
+                      size: 20,
+                    ),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
@@ -1076,19 +1129,19 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
                   runSpacing: 8,
                   children: [
                     FilledButton.icon(
+                      icon: const Icon(Icons.wifi_off_rounded, size: 18),
+                      label: const Text('تسميع أوف لاين'),
+                      onPressed: () => _controller.tryOfflineVoice(),
+                    ),
+                    OutlinedButton.icon(
                       icon: const Icon(Icons.wifi_rounded, size: 18),
-                      label: const Text('جرّب الصوت أونلاين'),
+                      label: const Text('تسميع أون لاين'),
                       onPressed: () => _controller.tryOnlineVoice(),
                     ),
                     OutlinedButton.icon(
                       icon: const Icon(Icons.download_rounded, size: 18),
                       label: const Text('تنزيل الحزمة العربية'),
                       onPressed: () => _controller.openPackDownload(),
-                    ),
-                    OutlinedButton.icon(
-                      icon: const Icon(Icons.mic_rounded, size: 18),
-                      label: const Text('إعادة المحاولة صوتياً'),
-                      onPressed: () => _controller.retryVoice(),
                     ),
                   ],
                 ),
@@ -1114,8 +1167,9 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
                     ? 'يُسجَّل صوتياً الآن — يُحفظ على جهازك فقط لمراجعة أخطائك.'
                     : 'التسجيل الصوتي غير متاح في هذه الجلسة — ستُسجَّل الأخطاء نصاً فقط.',
                 style: TextStyle(
-                    fontSize: 11,
-                    color: AndalusianPalette.textSecondary(isDark)),
+                  fontSize: 11,
+                  color: AndalusianPalette.textSecondary(isDark),
+                ),
               ),
             ],
           ),
@@ -1135,11 +1189,12 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
                 const SizedBox(width: 4),
                 Text(
                   c.listeningOnDevice!
-                      ? 'وضع التسميع: دون إنترنت'
+                      ? 'وضع التسميع: أوف لاين'
                       : 'وضع التسميع: أونلاين',
                   style: TextStyle(
-                      fontSize: 11,
-                      color: AndalusianPalette.textSecondary(isDark)),
+                    fontSize: 11,
+                    color: AndalusianPalette.textSecondary(isDark),
+                  ),
                 ),
               ],
             ),
@@ -1155,15 +1210,16 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
           child: Text(
-            'دقة التسميع تعتمد على جهازك وحزمة العربية دون نت. '
+            'دقة التسميع أوف لاين تعتمد على جهازك وحزمة العربية. '
             'ملاحظات النطق والتجويد آلية وتقديرية وقد تخطئ، '
             'ولا تغني عن القراءة على معلّم متقن. '
             'تحليل التجويد بداية تدريجية: قواعد نصية وزمنية '
             'بسيطة فقط (طول المد والغنة تقديرياً)، وليس تحليلاً '
             'صوتياً كاملاً.',
             style: TextStyle(
-                fontSize: 11,
-                color: AndalusianPalette.textSecondary(isDark)),
+              fontSize: 11,
+              color: AndalusianPalette.textSecondary(isDark),
+            ),
             textAlign: TextAlign.center,
           ),
         ),
@@ -1177,7 +1233,8 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
   Widget _buildListeningPanel(bool isDark) {
     final c = _controller;
     final listening = c.listeningState == TasmeeListenerState.listening;
-    final starting = c.listeningState == TasmeeListenerState.starting ||
+    final starting =
+        c.listeningState == TasmeeListenerState.starting ||
         c.listeningState == TasmeeListenerState.restarting;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
@@ -1185,12 +1242,10 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         decoration: BoxDecoration(
           color: listening
-              ? (isDark
-                  ? const Color(0xFF0B3D2E)
-                  : const Color(0xFFE8F5E9))
+              ? (isDark ? const Color(0xFF0B3D2E) : const Color(0xFFE8F5E9))
               : (isDark
-                  ? AndalusianPalette.darkModal
-                  : const Color(0xFFF5F5F5)),
+                    ? AndalusianPalette.darkModal
+                    : const Color(0xFFF5F5F5)),
           borderRadius: BorderRadius.circular(12),
         ),
         child: Column(
@@ -1202,8 +1257,8 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
                   listening
                       ? Icons.mic_rounded
                       : (starting
-                          ? Icons.hourglass_top_rounded
-                          : Icons.mic_off_rounded),
+                            ? Icons.hourglass_top_rounded
+                            : Icons.mic_off_rounded),
                   size: 18,
                   color: listening
                       ? const Color(0xFF2E7D32)
@@ -1215,10 +1270,10 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
                     listening
                         ? 'يستمع الآن — تكلّم وستظهر كلماتك هنا'
                         : (starting
-                            ? 'جارٍ بدء الاستماع…'
-                            : (c.voiceEnabled
-                                ? 'الاستماع متوقف مؤقتاً'
-                                : 'التسميع الصوتي متوقف — اضغط زر الميكروفون')),
+                              ? 'جارٍ بدء الاستماع…'
+                              : (c.voiceEnabled
+                                    ? 'الاستماع متوقف مؤقتاً'
+                                    : 'التسميع الصوتي متوقف — اضغط زر الميكروفون')),
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.bold,
@@ -1318,18 +1373,15 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
             color: AndalusianPalette.card(isDark),
             borderRadius: BorderRadius.circular(16),
             border: Border.all(
-                color: isDark
-                    ? AndalusianPalette.darkBorder
-                    : const Color(0xFFE5D4A3)),
+              color: isDark
+                  ? AndalusianPalette.darkBorder
+                  : const Color(0xFFE5D4A3),
+            ),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Wrap(
-                spacing: 8,
-                runSpacing: 10,
-                children: ayahTokens,
-              ),
+              Wrap(spacing: 8, runSpacing: 10, children: ayahTokens),
               const SizedBox(height: 8),
               Align(
                 alignment: Alignment.centerLeft,
@@ -1359,11 +1411,11 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final c = _controller;
     final token = c.tokens[index];
-    final revealed =
-        index < c.currentIndex || c.manualRevealed.contains(index);
+    final revealed = index < c.currentIndex || c.manualRevealed.contains(index);
     // الكلمات التي سُمعت حياً في النتيجة الجزئية الحالية
     // (لم تُثبَّت بعد): تُظلل ذهبياً ليرى المستخدم المتابعة.
-    final liveHeard = !revealed &&
+    final liveHeard =
+        !revealed &&
         index >= c.currentIndex &&
         index < c.currentIndex + c.liveMatchedCount;
     final isCurrent = index == c.currentIndex && !liveHeard;
@@ -1380,9 +1432,7 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
       textColor = AndalusianPalette.heading(isDark);
     }
     if (liveHeard) {
-      bgColor = isDark
-          ? const Color(0xFF3A2E0A)
-          : const Color(0xFFFFF3C4);
+      bgColor = isDark ? const Color(0xFF3A2E0A) : const Color(0xFFFFF3C4);
       textColor = AndalusianPalette.heading(isDark);
     }
     if (isCurrent) {
@@ -1412,12 +1462,14 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
             fontFamily: 'Uthmani',
             fontSize: 22,
             height: 1.6,
-            fontWeight:
-                isCurrent || liveHeard ? FontWeight.bold : FontWeight.w600,
+            fontWeight: isCurrent || liveHeard
+                ? FontWeight.bold
+                : FontWeight.w600,
             color: revealed || liveHeard
                 ? textColor
-                : AndalusianPalette.textSecondary(isDark)
-                    .withAlpha(isDark ? 120 : 90),
+                : AndalusianPalette.textSecondary(
+                    isDark,
+                  ).withAlpha(isDark ? 120 : 90),
           ),
         ),
       ),
@@ -1433,9 +1485,10 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
         color: AndalusianPalette.card(isDark),
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-            color: isDark
-                ? AndalusianPalette.darkBorder
-                : const Color(0xFFE5D4A3)),
+          color: isDark
+              ? AndalusianPalette.darkBorder
+              : const Color(0xFFE5D4A3),
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1454,7 +1507,9 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
           Text(
             'التعرف الصوتي غير متاح حالياً. أكمل التسميع باختيار الكلمة الصحيحة — كل إجابة خاطئة تُسجل في «أخطائي» — أو اضغط «كشف» في الأسفل لكشف الكلمة والتقدم يدوياً.',
             style: TextStyle(
-                fontSize: 12, color: AndalusianPalette.textSecondary(isDark)),
+              fontSize: 12,
+              color: AndalusianPalette.textSecondary(isDark),
+            ),
             textAlign: TextAlign.center,
           ),
           const SizedBox(height: 14),
@@ -1480,8 +1535,9 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
 
   Widget _buildMisbarOption(int index, MisbarOptionItem option) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    Color borderColor =
-        isDark ? AndalusianPalette.darkBorder : const Color(0xFFE5D4A3);
+    Color borderColor = isDark
+        ? AndalusianPalette.darkBorder
+        : const Color(0xFFE5D4A3);
     Color bgColor = AndalusianPalette.card(isDark);
     if (_controller.selectedMisbarOptionIndex != null) {
       if (option.isCorrect) {
@@ -1524,44 +1580,76 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
 
   Widget _buildControlBar() {
     final c = _controller;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
-      child: Row(
-        children: [
-          Expanded(
-            child: ElevatedButton.icon(
-              icon: Icon(
-                c.voiceEnabled ? Icons.stop_rounded : Icons.mic_rounded,
-              ),
-              label: Text(
-                c.voiceEnabled
-                    ? (c.isListening ? 'يستمع…' : 'إيقاف التسميع')
-                    : 'تسميع صوتي',
-              ),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: c.voiceEnabled
-                    ? const Color(0xFFD32F2F)
-                    : const Color(0xFF0B3D2E),
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(vertical: 13),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-              ),
-              onPressed: () => _controller.toggleVoice(),
+    Widget modeButton(TasmeeSpeechMode mode) {
+      final online = mode.isOnline;
+      final active = c.voiceEnabled && c.speechMode == mode;
+      return Expanded(
+        child: ElevatedButton.icon(
+          icon: Icon(
+            active
+                ? Icons.stop_rounded
+                : online
+                ? Icons.wifi_rounded
+                : Icons.wifi_off_rounded,
+            size: 19,
+          ),
+          label: Text(
+            active
+                ? online
+                      ? 'إيقاف أون لاين'
+                      : 'إيقاف أوف لاين'
+                : online
+                ? 'تسميع أون لاين'
+                : 'تسميع أوف لاين',
+            style: const TextStyle(fontWeight: FontWeight.bold),
+          ),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: active
+                ? const Color(0xFFD32F2F)
+                : online
+                ? const Color(0xFF1565C0)
+                : const Color(0xFF0B3D2E),
+            foregroundColor: Colors.white,
+            padding: const EdgeInsets.symmetric(vertical: 13),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
             ),
           ),
-          const SizedBox(width: 10),
-          OutlinedButton.icon(
-            icon: const Icon(Icons.lightbulb_outline_rounded, size: 18),
-            label: const Text('تلميح'),
-            onPressed: _showHint,
+          onPressed: () => _controller.toggleVoice(mode: mode),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              modeButton(TasmeeSpeechMode.offlineOnly),
+              const SizedBox(width: 10),
+              modeButton(TasmeeSpeechMode.onlineOnly),
+            ],
           ),
-          const SizedBox(width: 10),
-          OutlinedButton.icon(
-            icon: const Icon(Icons.visibility_rounded, size: 18),
-            label: const Text('كشف'),
-            onPressed: () => _controller.revealCurrent(),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  icon: const Icon(Icons.lightbulb_outline_rounded, size: 18),
+                  label: const Text('تلميح'),
+                  onPressed: _showHint,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: OutlinedButton.icon(
+                  icon: const Icon(Icons.visibility_rounded, size: 18),
+                  label: const Text('كشف'),
+                  onPressed: () => _controller.revealCurrent(),
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -1627,8 +1715,7 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
                 child: ListTile(
                   title: Text(
                     '${result.token.rawWord} — ${result.errorType?.label ?? ''}',
-                    style:
-                        const TextStyle(fontFamily: 'Uthmani', fontSize: 17),
+                    style: const TextStyle(fontFamily: 'Uthmani', fontSize: 17),
                   ),
                   subtitle: Text(
                     result.spokenWord != null && result.spokenWord!.isNotEmpty
@@ -1659,10 +1746,44 @@ class _TasmeeScreenState extends ConsumerState<TasmeeScreen> {
             onPressed: () => context.push('/hifz/mistakes'),
           ),
           const SizedBox(height: 10),
-          OutlinedButton.icon(
-            icon: const Icon(Icons.replay_rounded),
-            label: const Text('إعادة التسميع'),
-            onPressed: () => _controller.restartSession(),
+          Row(
+            children: [
+              Expanded(
+                child: ElevatedButton.icon(
+                  icon: const Icon(Icons.wifi_off_rounded),
+                  label: const Text('إعادة أوف لاين'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF0B3D2E),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  onPressed: () => _controller.restartSession(
+                    mode: TasmeeSpeechMode.offlineOnly,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: OutlinedButton.icon(
+                  icon: const Icon(Icons.wifi_rounded),
+                  label: const Text('إعادة أون لاين'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFF1565C0),
+                    side: const BorderSide(color: Color(0xFF1565C0)),
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  onPressed: () => _controller.restartSession(
+                    mode: TasmeeSpeechMode.onlineOnly,
+                  ),
+                ),
+              ),
+            ],
           ),
         ],
       ),

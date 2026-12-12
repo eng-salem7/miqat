@@ -29,14 +29,12 @@ enum TasmeeSessionPhase {
 /// المتابعة وكشف الخطأ والتنبيه والعمل دون نت.
 ///
 /// قواعد التصميم:
-/// - دون إنترنت أولاً (تصميم التسميع الأوفلاين بأسلوب مسبار
-///   القرآن): يُفحص أولاً إن كان الاستماع المحلي ممكناً
-///   (تهيئة + لغة عربية)، فإن نجح يبدأ الاستماع دون نت.
-///   وإن تعذّر دون نت لأي سبب — حزمة مفقودة، لغة غير مدعومة،
-///   تهيئة فاشلة، مهلة بدء — تنتقل الجلسة فوراً إلى نمط
-///   مسبار التفاعلي دون توقف ودون طلب إنترنت ودون شاشة
-///   خطأ عامة؛ والأونلاين خيار لاحق صريح فقط من داخل مسبار
-///   ([tryOnlineVoice])، وليس محاولة تلقائية قبل مسبار.
+/// - زرّان صريحان منفصلان: «أوف لاين» الأساسي والافتراضي،
+///   و«أون لاين» زر آخر مستقل. لا انتقال تلقائياً بينهما
+///   أبداً؛ الوضع الذي يضغطه المستخدم هو وحده الذي يُجرَّب.
+/// - إن تعذّر الوضع المختار لأي سبب تنتقل الجلسة فوراً إلى
+///   نمط مسبار التفاعلي دون توقف ودون شاشة خطأ عامة،
+///   ويستطيع المستخدم عندها ضغط الزر الآخر بنفسه.
 /// - التسجيل الصوتي يبدأ فقط بعد تأكيد بدء الاستماع، وعند أي
 ///   تعارض ميكروفون يُوقف التسجيل وتُعاد محاولة الاستماع دونه.
 /// - النتائج الجزئية للمتابعة الحية فقط (تظليل الكلمات أثناء
@@ -50,15 +48,15 @@ class TasmeeSessionController extends ChangeNotifier {
       required RecitationWordResult result,
       required String audioPath,
       required String surahName,
-    })? onMistake,
+    })?
+    onMistake,
     void Function()? onErrorAlert,
-  })  : _listener = listener,
-        _startRecording =
-            startRecording ?? HifzAudioRecorder.instance.startSession,
-        _stopRecording =
-            stopRecording ?? HifzAudioRecorder.instance.stopSession,
-        _onMistake = onMistake,
-        _onErrorAlert = onErrorAlert {
+  }) : _listener = listener,
+       _startRecording =
+           startRecording ?? HifzAudioRecorder.instance.startSession,
+       _stopRecording = stopRecording ?? HifzAudioRecorder.instance.stopSession,
+       _onMistake = onMistake,
+       _onErrorAlert = onErrorAlert {
     _listener.states.listen(_onListenerState);
     _listener.results.listen(_onListenResult);
   }
@@ -70,7 +68,8 @@ class TasmeeSessionController extends ChangeNotifier {
     required RecitationWordResult result,
     required String audioPath,
     required String surahName,
-  })? _onMistake;
+  })?
+  _onMistake;
   final void Function()? _onErrorAlert;
 
   // ---------- حالة الجلسة ----------
@@ -88,14 +87,13 @@ class TasmeeSessionController extends ChangeNotifier {
   int get currentIndex => _currentIndex;
 
   int get totalWords => _tokens.length;
-  double get progress =>
-      _tokens.isEmpty ? 0.0 : _currentIndex / _tokens.length;
+  double get progress => _tokens.isEmpty ? 0.0 : _currentIndex / _tokens.length;
 
   Ayah? get currentAyah => _currentIndex < _tokens.length
       ? _tokens[_currentIndex].ayah
       : _ayahs.isNotEmpty
-          ? _ayahs.last
-          : null;
+      ? _ayahs.last
+      : null;
 
   /// مؤشرات الكلمات التي كُشفت يدوياً (تلميح/كشف) لا بالنطق الصحيح.
   final Set<int> _manualRevealed = {};
@@ -158,8 +156,7 @@ class TasmeeSessionController extends ChangeNotifier {
   bool _voiceEnabled = false;
   bool get voiceEnabled => _voiceEnabled;
 
-  bool get isListening =>
-      _listeningState == TasmeeListenerState.listening;
+  bool get isListening => _listeningState == TasmeeListenerState.listening;
 
   /// آخر رسالة خطأ تعرف صوتي تُعرض للمستخدم داخل الجلسة.
   String? _errorMessage;
@@ -216,7 +213,7 @@ class TasmeeSessionController extends ChangeNotifier {
 
   // ---------- الإعدادات والحزمة ----------
 
-  TasmeeSpeechMode _speechMode = TasmeeSpeechMode.auto;
+  TasmeeSpeechMode _speechMode = TasmeeSpeechMode.offlineOnly;
   TasmeeSpeechMode get speechMode => _speechMode;
 
   ArabicPackStatus _packStatus = ArabicPackStatus.unknown;
@@ -253,15 +250,16 @@ class TasmeeSessionController extends ChangeNotifier {
   /// يقرأ وضع التعرف المحفوظ ويفحص حالة الحزمة العربية.
   /// يُستدعى عند فتح الشاشة.
   Future<void> initialize() async {
-    _speechMode = await TasmeeSpeech.loadMode();
+    _speechMode = (await TasmeeSpeech.loadMode()).explicitTasmeeMode;
     notifyListeners();
     await refreshPackStatus();
   }
 
   Future<void> changeMode(TasmeeSpeechMode mode) async {
-    await TasmeeSpeech.saveMode(mode);
-    _speechMode = mode;
+    final explicitMode = mode.explicitTasmeeMode;
+    _speechMode = explicitMode;
     notifyListeners();
+    await TasmeeSpeech.saveMode(explicitMode);
   }
 
   /// يحدّث حالة حزمة العربية لعرضها في بطاقة الإعدادات.
@@ -315,6 +313,7 @@ class TasmeeSessionController extends ChangeNotifier {
     required int surahNumber,
     required String surahName,
     required bool startsWithBasmala,
+    TasmeeSpeechMode mode = TasmeeSpeechMode.offlineOnly,
   }) async {
     if (ayahs.isEmpty) return;
     _lastAyahs = ayahs;
@@ -357,15 +356,17 @@ class TasmeeSessionController extends ChangeNotifier {
     _selectedMisbarOptionIndex = null;
     _showPackGate = false;
     _micSilent = false;
+    _speechMode = mode.explicitTasmeeMode;
     _phase = TasmeeSessionPhase.active;
     _voiceEnabled = true;
     notifyListeners();
+    unawaited(TasmeeSpeech.saveMode(_speechMode));
 
     await _startVoice();
   }
 
   /// يعيد الجلسة بنفس النطاق (من شاشة الملخص).
-  Future<void> restartSession() async {
+  Future<void> restartSession({TasmeeSpeechMode? mode}) async {
     final ayahs = _lastAyahs;
     final data = _lastQuranData;
     if (ayahs == null || data == null) return;
@@ -375,6 +376,7 @@ class TasmeeSessionController extends ChangeNotifier {
       surahNumber: _lastSurahNumber ?? 1,
       surahName: _lastSurahName ?? '',
       startsWithBasmala: _lastStartsWithBasmala,
+      mode: mode ?? _speechMode,
     );
   }
 
@@ -399,58 +401,66 @@ class TasmeeSessionController extends ChangeNotifier {
 
   // ---------- مسار الصوت ----------
 
-  /// يجهّز الصوت ويبدأ الاستماع — دون إنترنت أولاً، ثم مسبار
-  /// فوراً عند أي تعذّر، دون أي محاولة أونلاين تلقائية:
-  ///
-  /// 1) الفحص الأولي للاستماع المحلي: تهيئة + لغة عربية
-  ///    ([TasmeeListener.checkOnDeviceSupport]). إن تعذّر
-  ///    ينتقل التسميع فوراً إلى نمط مسبار ([_switchToMasbarAutomatically])
-  ///    دون طلب إنترنت ودون بوابة حزمة تحجب الجلسة.
-  /// 2) بدء الاستماع دون نت (`onDevice: true`، ‏ar-SA) —
-  ///    وهو ما يحوّله أندرويد إلى
-  ///    `RecognizerIntent.EXTRA_PREFER_OFFLINE` — إلا إن
-  ///    اختار المستخدم «أونلاين» صراحةً في الإعدادات، فيبدأ
-  ///    أونلاين. إن نجح يُحفظ الوضع المستخدم ويُسجَّل الصوت.
-  /// 3) إن فشل بدء الاستماع دون نت لأي سبب (حزمة مفقودة،
-  ///    لغة غير مدعومة، مهلة، رفض بدء، إذن، ميكروفون مشغول)
-  ///    ينتقل التسميع فوراً إلى نمط مسبار دون توقف — لا
-  ///    محاولة أونلاين تلقائية قبل مسبار، ولا رسالة مهلة
-  ///    عامة، ولا شاشة خطأ. الأونلاين خيار لاحق صريح فقط
-  ///    من داخل مسبار عبر [tryOnlineVoice].
+  /// يجهّز الصوت ويبدأ الاستماع بالوضع الصريح المختار فقط:
+  /// «أوف لاين» محلياً دون أي انتقال أونلاين، أو «أون لاين»
+  /// عبر الإنترنت دون اشتراط الحزمة العربية. فشل أيٍّ منهما
+  /// يحوّل الجلسة فوراً إلى مسبار، والزر الآخر يبقى بيد
+  /// المستخدم وحده.
   Future<void> _startVoice() async {
     if (_phase != TasmeeSessionPhase.active || !_voiceEnabled) return;
     _errorMessage = null;
     _masbarNotice = null;
 
-    // 1) الفحص الأولي للاستماع المحلي.
-    final offlineCheck = await _listener.checkOnDeviceSupport();
-    if (offlineCheck != null) {
-      _switchToMasbarAutomatically(offlineCheck);
-      return;
+    final online = _speechMode.isOnline;
+    final String localeId;
+
+    if (online) {
+      // زر «أون لاين» مستقل تماماً: لا يُفحص دعم الأوف لاين
+      // ولا تُشترط الحزمة العربية، بل الإنترنت فقط ثم بدء
+      // التعرف عبر الشبكة. غياب العربية من قائمة الجهاز لا
+      // يمنع المحاولة؛ خدمة Google قد تدعم ar-SA أونلاين.
+      if (!await TasmeeSpeech.hasInternet()) {
+        _switchToMasbarAutomatically(TasmeeStartFailure.noInternet);
+        return;
+      }
+      if (_phase != TasmeeSessionPhase.active || !_voiceEnabled) return;
+      final initFailure = await _listener.ensureInitialized();
+      if (initFailure != null) {
+        _switchToMasbarAutomatically(initFailure);
+        return;
+      }
+      if (_phase != TasmeeSessionPhase.active || !_voiceEnabled) return;
+      final locales = await _listener.availableLocales();
+      localeId =
+          TasmeeSpeech.pickArabicLocale(locales.map((l) => l.localeId)) ??
+          'ar-SA';
+    } else {
+      // زر «أوف لاين» الأساسي: فحص محلي ثم استماع على الجهاز
+      // فقط. لا فحص إنترنت ولا محاولة أونلاين تلقائية أبداً.
+      final offlineCheck = await _listener.checkOnDeviceSupport();
+      if (offlineCheck != null) {
+        _switchToMasbarAutomatically(offlineCheck);
+        return;
+      }
+      if (_phase != TasmeeSessionPhase.active || !_voiceEnabled) return;
+      final locales = await _listener.availableLocales();
+      final arabicLocale = TasmeeSpeech.pickArabicLocale(
+        locales.map((l) => l.localeId),
+      );
+      if (arabicLocale == null) {
+        _switchToMasbarAutomatically(TasmeeStartFailure.noArabicLocale);
+        return;
+      }
+      localeId = arabicLocale;
+      _onDeviceArabicAvailable = true;
+      _packStatus = ArabicSpeechPack.instance.statusFrom(
+        speechAvailable: true,
+        hasArabic: true,
+      );
     }
     if (_phase != TasmeeSessionPhase.active || !_voiceEnabled) return;
 
-    // 2) اللغة العربية من المتاح على الجهاز (ar-SA أولاً).
-    final locales = await _listener.availableLocales();
-    final localeId = TasmeeSpeech.pickArabicLocale(
-      locales.map((l) => l.localeId),
-    );
-    if (localeId == null) {
-      // لا عربية أصلاً: مسبار فوراً، لا بوابة حزمة تحجب الجلسة.
-      _switchToMasbarAutomatically(TasmeeStartFailure.noArabicLocale);
-      return;
-    }
-    _onDeviceArabicAvailable = true;
-    _packStatus = ArabicSpeechPack.instance.statusFrom(
-      speechAvailable: true,
-      hasArabic: true,
-    );
-    if (_phase != TasmeeSessionPhase.active || !_voiceEnabled) return;
-
-    // 3) بدء الاستماع — دون نت أولاً دائماً إلا في وضع
-    // «أونلاين» الصريح الذي اختاره المستخدم بنفسه.
-    final preferOnline = _speechMode == TasmeeSpeechMode.onlineOnly;
-    final onDevice = !preferOnline;
+    final onDevice = !online;
     final failure = await _listener.startListening(
       localeId: localeId,
       onDevice: onDevice,
@@ -470,20 +480,16 @@ class TasmeeSessionController extends ChangeNotifier {
     _errorMessage = null;
     notifyListeners();
 
-    // 4) التسجيل الصوتي — بعد تأكيد الاستماع فقط، لا قبله أبداً.
-    //    ملف m4a محلي واحد للجلسة؛ كل خطأ يُسجَّل في «أخطائي»
-    //    مرتبطاً بهذا المسار، فيسمع المستخدم قراءته عند موضع
-    //    الخطأ. في نمط مسبار (بلا ميكروفون) تُسجَّل الأخطاء
-    //    نصاً فقط دون مقطع صوتي.
+    // التسجيل الصوتي بعد تأكيد الاستماع فقط. عند التبديل بين
+    // الزرين أثناء الجلسة يبقى التسجيل الحالي كما هو.
     await _startRecorderIfPossible();
     _startSilenceTimer();
   }
 
   Future<void> _startRecorderIfPossible() async {
-    if (_phase != TasmeeSessionPhase.active) return;
+    if (_phase != TasmeeSessionPhase.active || _audioRecordingActive) return;
     try {
-      final path =
-          await _startRecording(surahNumber: _surahNumber);
+      final path = await _startRecording(surahNumber: _surahNumber);
       if (!_disposed && _phase == TasmeeSessionPhase.active) {
         _sessionAudioPath = path;
         _audioRecordingActive = path != null;
@@ -503,33 +509,42 @@ class TasmeeSessionController extends ChangeNotifier {
     _audioRecordingActive = false;
   }
 
-  /// إعادة المحاولة من بطاقة الخطأ داخل الجلسة.
-  /// من داخل مسبار: يعيد محاولة الصوت دون نت أولاً، فإن نجح
-  /// خرجت الجلسة من مسبار إلى الصوت، وإن تعذّر بقيت في مسبار.
-  Future<void> retryVoice() async {
+  /// إعادة المحاولة صوتياً بالوضع المطلوب، أو بالوضع الحالي
+  /// إن لم يُحدَّد. من داخل مسبار يخرج نجاحها بالجلسة إلى
+  /// الصوت، وفشلها يبقيها في مسبار دون انتقال تلقائي للوضع
+  /// الآخر.
+  Future<void> retryVoice({TasmeeSpeechMode? mode}) async {
     if (_phase != TasmeeSessionPhase.active) return;
+    if (mode != null) await changeMode(mode);
     _voiceEnabled = true;
     _errorMessage = null;
     notifyListeners();
     await _startVoice();
   }
 
-  /// إيقاف/تشغيل الصوت يدوياً من شريط التحكم داخل الجلسة.
-  Future<void> toggleVoice() async {
+  /// أزرار الصوت داخل الجلسة: ضغط الزر النشط نفسه يوقف
+  /// الصوت، وضغط الزر الآخر يبدّل إليه فوراً مع بقاء تقدم
+  /// التسميع كما هو. إن كان الصوت متوقفاً أو الجلسة في مسبار
+  /// يبدأ الزر المضغوط وحده.
+  Future<void> toggleVoice({TasmeeSpeechMode? mode}) async {
     if (_phase != TasmeeSessionPhase.active) return;
-    if (_voiceEnabled) {
+    final requestedMode = (mode ?? _speechMode).explicitTasmeeMode;
+    if (_voiceEnabled && requestedMode == _speechMode) {
       _voiceEnabled = false;
       _stopSilenceTimer();
       await _listener.stop();
       notifyListeners();
       return;
     }
-    _voiceEnabled = true;
-    _errorMessage = null;
-    notifyListeners();
-    await _startVoice();
+    if (_voiceEnabled) {
+      // تبديل صريح بين الزرين: أوقف المستمع الحالي أولاً حتى
+      // لا يتنافس الوضعان على الميكروفون.
+      _voiceEnabled = false;
+      _stopSilenceTimer();
+      await _listener.stop();
+    }
+    await retryVoice(mode: requestedMode);
   }
-
   // ---------- معالجة نتائج الاستماع ----------
 
   void _onListenerState(TasmeeListenerState state) {
@@ -555,13 +570,15 @@ class TasmeeSessionController extends ChangeNotifier {
       if (_audioRecordingActive && !_recorderStoppedForSpeech) {
         _recorderStoppedForSpeech = true;
         _voiceEnabled = true;
-        unawaited(_stopRecorder().then((_) async {
-          if (_disposed || _phase != TasmeeSessionPhase.active) return;
-          _errorMessage =
-              'تعارض الميكروفون مع تسجيل الجلسة — أُوقف التسجيل وسيُعاد التسميع الصوتي.';
-          notifyListeners();
-          await _startVoice();
-        }));
+        unawaited(
+          _stopRecorder().then((_) async {
+            if (_disposed || _phase != TasmeeSessionPhase.active) return;
+            _errorMessage =
+                'تعارض الميكروفون مع تسجيل الجلسة — أُوقف التسجيل وسيُعاد التسميع الصوتي.';
+            notifyListeners();
+            await _startVoice();
+          }),
+        );
         return;
       }
       // فشل الصوت أثناء الجلسة بعد كل إعادة التشغيل: لا شاشة
@@ -623,9 +640,9 @@ class TasmeeSessionController extends ChangeNotifier {
     _lastFinalChunk = recognizedText;
     if (_currentIndex >= _tokens.length) return;
 
-    var spoken = RecitationEngine.normalizeSpoken(recognizedText)
-        .where((w) => w.isNotEmpty)
-        .toList();
+    var spoken = RecitationEngine.normalizeSpoken(
+      recognizedText,
+    ).where((w) => w.isNotEmpty).toList();
     if (spoken.isEmpty) return;
 
     // البسملة المنطوقة في بداية سورة ليست من الآية 1.
@@ -785,9 +802,9 @@ class TasmeeSessionController extends ChangeNotifier {
     _silenceTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (_disposed) return;
       final last = _listener.lastAudibleAt;
-      final silent = _listeningState == TasmeeListenerState.listening &&
-          (last == null ||
-              DateTime.now().difference(last).inSeconds >= 5);
+      final silent =
+          _listeningState == TasmeeListenerState.listening &&
+          (last == null || DateTime.now().difference(last).inSeconds >= 5);
       if (silent != _micSilent) {
         _micSilent = silent;
         notifyListeners();
@@ -852,13 +869,18 @@ class TasmeeSessionController extends ChangeNotifier {
   }) {
     if (_phase != TasmeeSessionPhase.active) return;
     _voiceEnabled = false;
+    _listeningOnDevice = null;
     unawaited(_listener.stop());
     _stopSilenceTimer();
     _useMisbar = true;
     _masbarAuto = automatic;
-    _masbarNotice = notice ??
+    _masbarNotice =
+        notice ??
         (automatic && failure != null
-            ? TasmeeSpeech.masbarNoticeFor(failure)
+            ? TasmeeSpeech.masbarNoticeFor(
+                failure,
+                online: _speechMode.isOnline,
+              )
             : null);
     if (failure != null) _lastVoiceFailure = failure;
     _errorMessage = null;
@@ -866,61 +888,28 @@ class TasmeeSessionController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// التحويل الفوري إلى مسبار عند تعذّر الصوت دون نت — دون
-  /// توقف، دون طلب إنترنت، دون بوابة حزمة، دون رسالة مهلة
-  /// عامة. هذا هو مسار الرجوع الوحيد في التسميع؛ الأونلاين
-  /// لا يُجرَّب هنا أبداً، بل لاحقاً فقط عبر [tryOnlineVoice].
+  /// التحويل الفوري إلى مسبار عند تعذّر الوضع الصريح المختار
+  /// — دون توقف ودون تجربة الوضع الآخر تلقائياً.
   void _switchToMasbarAutomatically(TasmeeStartFailure failure) {
     switchToMisbar(automatic: true, failure: failure);
   }
 
-  /// خيار لاحق صريح فقط (لا يُستدعى تلقائياً أبداً): من داخل
-  /// نمط مسبار، يجرّب الصوت أونلاين مرة واحدة. عند نجاحه يعود
-  /// التسميع الصوتي (أونلاين) ويخرج من مسبار؛ وعند فشله تبقى
-  /// الجلسة في مسبار دون توقف، مع رسالة الفشل المزدوج التي
-  /// تسمّي الحلين (تنزيل الحزمة أو التحقق من الإنترنت).
-  /// يعيد true عند نجاح العودة إلى الصوت.
+  /// زر «أون لاين» من داخل مسبار: يجرّب الاستماع عبر
+  /// الإنترنت فقط. عند نجاحه يعود التسميع الصوتي ويخرج من
+  /// مسبار؛ وعند فشله تبقى الجلسة في مسبار مع إشعار يوجّه
+  /// إلى زر «أوف لاين». يعيد true عند نجاح العودة إلى الصوت.
   Future<bool> tryOnlineVoice() async {
     if (_phase != TasmeeSessionPhase.active || !_useMisbar) return false;
-    if (!await TasmeeSpeech.hasInternet()) {
-      _lastVoiceFailure = TasmeeStartFailure.noInternet;
-      _errorMessage = TasmeeStartFailure.noInternet.message;
-      notifyListeners();
-      return false;
-    }
-    final locales = await _listener.availableLocales();
-    // خدمة Google الأونلاين قد تدعم العربية حتى دون ظهورها
-    // في قائمة لغات الجهاز، فتُجرَّب بـ ar-SA عند غيابها.
-    final localeId = TasmeeSpeech.pickArabicLocale(
-          locales.map((l) => l.localeId),
-        ) ??
-        'ar-SA';
-    _voiceEnabled = true;
-    _errorMessage = null;
-    notifyListeners();
-    final failure = await _listener.startListening(
-      localeId: localeId,
-      onDevice: false,
-    );
-    if (failure != null) {
-      _voiceEnabled = false;
-      _lastVoiceFailure = TasmeeStartFailure.dualModeFailed;
-      _errorMessage = TasmeeStartFailure.dualModeFailed.message;
-      notifyListeners();
-      return false;
-    }
-    _useMisbar = false;
-    _masbarAuto = false;
-    _masbarNotice = null;
-    _misbarQuestion = null;
-    _selectedMisbarOptionIndex = null;
-    _listeningOnDevice = false;
-    _lastVoiceFailure = null;
-    _errorMessage = null;
-    notifyListeners();
-    await _startRecorderIfPossible();
-    _startSilenceTimer();
-    return true;
+    await retryVoice(mode: TasmeeSpeechMode.onlineOnly);
+    return !_useMisbar && isListening;
+  }
+
+  /// زر «أوف لاين» من داخل مسبار: يعيد محاولة الاستماع
+  /// المحلي فقط، دون أي انتقال أونلاين عند فشله.
+  Future<bool> tryOfflineVoice() async {
+    if (_phase != TasmeeSessionPhase.active || !_useMisbar) return false;
+    await retryVoice(mode: TasmeeSpeechMode.offlineOnly);
+    return !_useMisbar && isListening;
   }
 
   void _loadNextMisbarQuestion() {
@@ -963,8 +952,7 @@ class TasmeeSessionController extends ChangeNotifier {
       final pos = _tokens.indexWhere((t) => t.key == question.wordKey);
       if (pos >= 0) {
         _mistakeIndices.add(pos);
-        _activeAlert =
-            'الصواب "${question.targetWord}" وليس "${option.word}"';
+        _activeAlert = 'الصواب "${question.targetWord}" وليس "${option.word}"';
         _activeTajweedNote = RecitationEngine.tajweedNoteForWord(
           question.targetWord,
         );

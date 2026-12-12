@@ -55,8 +55,8 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
   double? _reciteAccuracy;
   bool _reciteRevealed = false;
   bool _reciteSelfAssessed = false;
-  // هل جُرّب الرجوع الأونلاين بعد فشل دون نت في هذه المحاولة؟
-  bool _reciteOnlineFallbackTried = false;
+  // زر التسميع المضغوط: أوف لاين أساسي، وأون لاين مستقل.
+  TasmeeSpeechMode _reciteMode = TasmeeSpeechMode.offlineOnly;
 
   QuizQuestion get _currentQuestion => widget.questions[_currentIndex];
 
@@ -70,7 +70,8 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
         setState(() {
           _reciteListening = false;
           _reciteStarting = false;
-          _reciteError = _reciteListener.lastErrorMessage ??
+          _reciteError =
+              _reciteListener.lastErrorMessage ??
               'تعذّر التعرف الصوتي — أعد المحاولة، أو قيّم نفسك بنفسك.';
         });
       }
@@ -185,29 +186,31 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
     setState(() {
       _orderChecked = true;
     });
-    _markAnswered(correct: correct == _orderItems.length && _orderItems.isNotEmpty);
+    _markAnswered(
+      correct: correct == _orderItems.length && _orderItems.isNotEmpty,
+    );
   }
 
   // ---------------- تسميع المقطع ----------------
 
-  Future<void> _startRecitation({bool isRetry = false}) async {
+  Future<void> _startRecitation(TasmeeSpeechMode mode) async {
     if (_reciteStarting || _reciteListening || _answered) return;
-    // إذن الميكروفون أولاً: كان التسميع هنا يبدأ دون طلبه أبداً،
-    // فيفشل على الأجهزة الجديدة برسالة غامضة.
+    final requestedMode = mode.explicitTasmeeMode;
     final micStatus = await Permission.microphone.request();
     if (micStatus.isDenied ||
         micStatus.isPermanentlyDenied ||
         micStatus.isRestricted) {
       if (mounted) {
         setState(() {
+          _reciteMode = requestedMode;
           _reciteError =
               'إذن الميكروفون مرفوض — امنحه من إعدادات التطبيق للتسميع الصوتي، أو قيّم نفسك بنفسك.';
         });
       }
       return;
     }
-    if (!isRetry) _reciteOnlineFallbackTried = false;
     setState(() {
+      _reciteMode = requestedMode;
       _reciteStarting = true;
       _reciteError = null;
       _reciteHeard = '';
@@ -215,100 +218,62 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
       _reciteAlignment = null;
       _reciteAccuracy = null;
     });
+    unawaited(TasmeeSpeech.saveMode(requestedMode));
 
     try {
-      final mode = await TasmeeSpeech.loadMode();
-      final online = await TasmeeSpeech.hasInternet();
+      final online = requestedMode.isOnline;
+      if (online && !await TasmeeSpeech.hasInternet()) {
+        if (!mounted) return;
+        setState(() {
+          _reciteStarting = false;
+          _reciteError =
+              'لا يوجد إنترنت للتسميع أون لاين — تحقق من الاتصال أو اضغط زر «أوف لاين»، أو قيّم نفسك بنفسك.';
+        });
+        return;
+      }
 
       final initFailure = await _reciteListener.ensureInitialized();
       if (!mounted) return;
       if (initFailure != null) {
         setState(() {
           _reciteStarting = false;
-          _reciteError =
-              'تعذّر بدء التعرف الصوتي — تأكد من الميكروفون والحزمة العربية ثم أعد المحاولة، أو قيّم نفسك بنفسك.';
+          _reciteError = online
+              ? 'تعذّر بدء التعرف الصوتي أون لاين — تحقق من الإنترنت وخدمة التعرف، أو اضغط زر «أوف لاين».'
+              : 'تعذّر بدء التعرف الصوتي أوف لاين — تأكد من الميكروفون والحزمة العربية، أو اضغط زر «أون لاين».';
         });
         return;
       }
 
       final locales = await _reciteListener.availableLocales();
-      final hasArabic = locales.any((l) => l.localeId.startsWith('ar'));
-      var localeId = TasmeeSpeech.pickArabicLocale(
+      final arabicLocale = TasmeeSpeech.pickArabicLocale(
         locales.map((l) => l.localeId),
       );
       if (!mounted) return;
-      // لا عربية في القائمة: جرّب الأونلاين بـ ar-SA إن وُجد
-      // إنترنت؛ وإلا خطأ مع التقييم الذاتي.
-      var forceOnline = false;
-      if (localeId == null) {
-        if (online && mode != TasmeeSpeechMode.offlineOnly) {
-          localeId = 'ar-SA';
-          forceOnline = true;
-        } else {
-          setState(() {
-            _reciteStarting = false;
-            _reciteError =
-                'لا توجد لغة عربية في التعرف الصوتي على هذا الجهاز — قيّم نفسك بنفسك أو نزّل الحزمة العربية.';
-          });
-          return;
-        }
+      if (!online && arabicLocale == null) {
+        setState(() {
+          _reciteStarting = false;
+          _reciteError =
+              'الحزمة العربية أوف لاين غير متاحة على هذا الجهاز — نزّلها أو اضغط زر «أون لاين»، أو قيّم نفسك بنفسك.';
+        });
+        return;
       }
+      final localeId = arabicLocale ?? 'ar-SA';
 
-      // مزدوج: الوضع المفضل أولاً، ثم الوضع الآخر عند فشلٍ
-      // يستحق الرجوع — دون نت ↔ أونلاين.
-      var onDevice = forceOnline
-          ? false
-          : TasmeeSpeech.resolveOnDevice(
-              mode: mode,
-              offlinePackAvailable: hasArabic,
-              onlineAvailable: online,
-            );
-
-      var failure = await _reciteListener.startListening(
+      // الوضع المضغوط وحده يُجرَّب؛ لا رجوع تلقائياً للوضع الآخر.
+      final failure = await _reciteListener.startListening(
         localeId: localeId,
-        onDevice: onDevice,
+        onDevice: !online,
         listenMode: TasmeeListenMode.confirmation,
         pauseFor: const Duration(seconds: 6),
         listenFor: const Duration(minutes: 3),
       );
-      if (failure != null &&
-          !_reciteOnlineFallbackTried &&
-          TasmeeSpeech.shouldFallback(
-            mode: mode,
-            triedOnDevice: onDevice,
-            failure: failure,
-            onlineAvailable: online,
-          )) {
-        _reciteOnlineFallbackTried = true;
-        setState(() {
-          _reciteError =
-              TasmeeSpeech.fallbackMessage(toOnline: onDevice);
-        });
-        final secondFailure = await _reciteListener.startListening(
-          localeId: localeId,
-          onDevice: !onDevice,
-          listenMode: TasmeeListenMode.confirmation,
-          pauseFor: const Duration(seconds: 6),
-          listenFor: const Duration(minutes: 3),
-        );
-        if (secondFailure != null) {
-          // فشل الوضعان معاً.
-          failure = TasmeeStartFailure.dualModeFailed;
-        } else {
-          failure = null;
-        }
-      }
       if (!mounted) return;
       if (failure != null) {
-        final reported = TasmeeSpeech.maybeDualFailure(
-          mode: mode,
-          triedOnDevice: onDevice,
-          failure: failure,
-          onlineAvailable: online,
-        );
         setState(() {
           _reciteStarting = false;
-          _reciteError = '${reported.message} أو قيّم نفسك بنفسك.';
+          _reciteError = online
+              ? '${failure.message} أو اضغط زر «أوف لاين»، أو قيّم نفسك بنفسك.'
+              : '${failure.message} أو قيّم نفسك بنفسك.';
         });
         return;
       }
@@ -367,7 +332,11 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
     return Scaffold(
       backgroundColor: const Color(0xFFFDFBF7),
       appBar: AppBar(
-        title: Text(isCompleted ? 'نتيجة الاختبار' : 'سؤال ${_currentIndex + 1} من ${widget.questions.length}'),
+        title: Text(
+          isCompleted
+              ? 'نتيجة الاختبار'
+              : 'سؤال ${_currentIndex + 1} من ${widget.questions.length}',
+        ),
         backgroundColor: const Color(0xFF0B3D2E),
         foregroundColor: const Color(0xFFECE4D1),
         elevation: 0,
@@ -392,11 +361,17 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
             children: [
               Text(
                 'الدرجة الحالية: ${toArabicDigits(_score)} / ${toArabicDigits(_currentIndex)}',
-                style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF0B3D2E)),
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF0B3D2E),
+                ),
               ),
               Text(
                 '${toArabicDigits(((progress) * 100).toInt())}%',
-                style: const TextStyle(color: Color(0xFF8C6D37), fontWeight: FontWeight.bold),
+                style: const TextStyle(
+                  color: Color(0xFF8C6D37),
+                  fontWeight: FontWeight.bold,
+                ),
               ),
             ],
           ),
@@ -407,7 +382,9 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
               value: progress,
               minHeight: 8,
               backgroundColor: Colors.grey[200],
-              valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFFC5A059)),
+              valueColor: const AlwaysStoppedAnimation<Color>(
+                Color(0xFFC5A059),
+              ),
             ),
           ),
 
@@ -418,11 +395,16 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
                 decoration: BoxDecoration(
                   color: const Color(0xFF0B3D2E).withAlpha(15),
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xFF0B3D2E).withAlpha(40)),
+                  border: Border.all(
+                    color: const Color(0xFF0B3D2E).withAlpha(40),
+                  ),
                 ),
                 child: Row(
                   children: [
@@ -441,7 +423,11 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
               ),
               Text(
                 '${q.surahName} · صفحة ${toArabicDigits(q.page)}',
-                style: const TextStyle(fontSize: 12, color: Color(0xFF8C6D37), fontWeight: FontWeight.w600),
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: Color(0xFF8C6D37),
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ],
           ),
@@ -502,12 +488,21 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
                 ),
                 child: Row(
                   children: [
-                    const Icon(Icons.info_outline_rounded, color: Color(0xFF8C6D37), size: 20),
+                    const Icon(
+                      Icons.info_outline_rounded,
+                      color: Color(0xFF8C6D37),
+                      size: 20,
+                    ),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
                         q.explanation!,
-                        style: const TextStyle(fontFamily: 'Uthmani', fontSize: 14, color: Color(0xFF1B2E24), height: 1.6),
+                        style: const TextStyle(
+                          fontFamily: 'Uthmani',
+                          fontSize: 14,
+                          color: Color(0xFF1B2E24),
+                          height: 1.6,
+                        ),
                       ),
                     ),
                   ],
@@ -519,12 +514,20 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
                 backgroundColor: const Color(0xFF0B3D2E),
                 foregroundColor: const Color(0xFFECE4D1),
                 padding: const EdgeInsets.symmetric(vertical: 14),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
               ),
               onPressed: _nextQuestion,
               child: Text(
-                _currentIndex < widget.questions.length - 1 ? 'السؤال التالي' : 'عرض النتيجة النهائية',
-                style: const TextStyle(fontFamily: 'Amiri', fontSize: 18, fontWeight: FontWeight.bold),
+                _currentIndex < widget.questions.length - 1
+                    ? 'السؤال التالي'
+                    : 'عرض النتيجة النهائية',
+                style: const TextStyle(
+                  fontFamily: 'Amiri',
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
             ),
           ],
@@ -543,7 +546,11 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
         const Text(
           'اسحب الآيات لإعادة ترتيبها، ثم اضغط «تحقق من الترتيب»:',
           textAlign: TextAlign.center,
-          style: TextStyle(fontSize: 13, color: Color(0xFF8C6D37), fontWeight: FontWeight.w600),
+          style: TextStyle(
+            fontSize: 13,
+            color: Color(0xFF8C6D37),
+            fontWeight: FontWeight.w600,
+          ),
         ),
         const SizedBox(height: 12),
         ReorderableListView.builder(
@@ -560,27 +567,34 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
           itemBuilder: (context, index) {
             final ayah = _orderItems[index];
             final isCorrectPosition =
-                _orderChecked && ayah.numberInSurah == sorted[index].numberInSurah;
+                _orderChecked &&
+                ayah.numberInSurah == sorted[index].numberInSurah;
             final borderColor = !_orderChecked
                 ? const Color(0xFFE5D4A3)
                 : isCorrectPosition
-                    ? const Color(0xFF2E7D32)
-                    : const Color(0xFFD32F2F);
+                ? const Color(0xFF2E7D32)
+                : const Color(0xFFD32F2F);
             return Card(
               key: ValueKey(ayah.number),
               elevation: 0,
               margin: const EdgeInsets.only(bottom: 10),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(14),
-                side: BorderSide(color: borderColor, width: _orderChecked ? 1.8 : 1.0),
+                side: BorderSide(
+                  color: borderColor,
+                  width: _orderChecked ? 1.8 : 1.0,
+                ),
               ),
               color: !_orderChecked
                   ? Colors.white
                   : isCorrectPosition
-                      ? const Color(0xFFE8F5E9)
-                      : const Color(0xFFFFEBEE),
+                  ? const Color(0xFFE8F5E9)
+                  : const Color(0xFFFFEBEE),
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 12,
+                ),
                 child: Row(
                   children: [
                     Container(
@@ -593,7 +607,10 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
                       ),
                       child: Text(
                         toArabicDigits(index + 1),
-                        style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1B2E24)),
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFF1B2E24),
+                        ),
                       ),
                     ),
                     const SizedBox(width: 12),
@@ -611,11 +628,18 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
                     ),
                     if (_orderChecked)
                       Icon(
-                        isCorrectPosition ? Icons.check_circle_rounded : Icons.cancel_rounded,
-                        color: isCorrectPosition ? const Color(0xFF2E7D32) : const Color(0xFFD32F2F),
+                        isCorrectPosition
+                            ? Icons.check_circle_rounded
+                            : Icons.cancel_rounded,
+                        color: isCorrectPosition
+                            ? const Color(0xFF2E7D32)
+                            : const Color(0xFFD32F2F),
                       )
                     else
-                      const Icon(Icons.drag_handle_rounded, color: Color(0xFF8C6D37)),
+                      const Icon(
+                        Icons.drag_handle_rounded,
+                        color: Color(0xFF8C6D37),
+                      ),
                   ],
                 ),
               ),
@@ -626,12 +650,21 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
           const SizedBox(height: 6),
           ElevatedButton.icon(
             icon: const Icon(Icons.check_rounded),
-            label: const Text('تحقق من الترتيب', style: TextStyle(fontFamily: 'Amiri', fontSize: 17, fontWeight: FontWeight.bold)),
+            label: const Text(
+              'تحقق من الترتيب',
+              style: TextStyle(
+                fontFamily: 'Amiri',
+                fontSize: 17,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
             style: ElevatedButton.styleFrom(
               backgroundColor: const Color(0xFF0B3D2E),
               foregroundColor: const Color(0xFFECE4D1),
               padding: const EdgeInsets.symmetric(vertical: 14),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
             ),
             onPressed: _checkOrder,
           ),
@@ -661,52 +694,105 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
           child: const Text(
             'المقطع مخفي — اقرأه من حفظك بالميكروفون، وستظهر نتيجتك كلمة كلمة.',
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 13, color: Color(0xFF8C6D37), fontWeight: FontWeight.w600),
+            style: TextStyle(
+              fontSize: 13,
+              color: Color(0xFF8C6D37),
+              fontWeight: FontWeight.w600,
+            ),
           ),
         ),
         const SizedBox(height: 16),
 
-        // زر الميكروفون
-        if (!_answered && !_reciteListening && alignment == null && !_reciteSelfAssessed) ...[
-          Center(
-            child: InkWell(
-              onTap: _reciteStarting ? null : _startRecitation,
-              borderRadius: BorderRadius.circular(48),
-              child: Container(
-                width: 96,
-                height: 96,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: const Color(0xFF0B3D2E),
-                  boxShadow: [
-                    BoxShadow(
-                      color: const Color(0xFF0B3D2E).withAlpha(40),
-                      blurRadius: 12,
-                      offset: const Offset(0, 4),
+        // زرّا التسميع: أوف لاين الأساسي، وأون لاين المستقل.
+        if (!_answered &&
+            !_reciteListening &&
+            alignment == null &&
+            !_reciteSelfAssessed) ...[
+          Row(
+            children: [
+              Expanded(
+                child: ElevatedButton.icon(
+                  icon: _reciteStarting && !_reciteMode.isOnline
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(Icons.wifi_off_rounded),
+                  label: const Text(
+                    'تسميع أوف لاين',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF0B3D2E),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 15),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
                     ),
-                  ],
+                  ),
+                  onPressed: _reciteStarting
+                      ? null
+                      : () => _startRecitation(TasmeeSpeechMode.offlineOnly),
                 ),
-                child: _reciteStarting
-                    ? const Padding(
-                        padding: EdgeInsets.all(32),
-                        child: CircularProgressIndicator(color: Color(0xFFECE4D1), strokeWidth: 3),
-                      )
-                    : const Icon(Icons.mic_rounded, size: 44, color: Color(0xFFECE4D1)),
               ),
-            ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: OutlinedButton.icon(
+                  icon: _reciteStarting && _reciteMode.isOnline
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.wifi_rounded),
+                  label: const Text(
+                    'تسميع أون لاين',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFF1565C0),
+                    side: const BorderSide(
+                      color: Color(0xFF1565C0),
+                      width: 1.4,
+                    ),
+                    padding: const EdgeInsets.symmetric(vertical: 15),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  onPressed: _reciteStarting
+                      ? null
+                      : () => _startRecitation(TasmeeSpeechMode.onlineOnly),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 10),
           Text(
-            _reciteStarting ? 'جارٍ البدء…' : 'اضغط الميكروفون وابدأ القراءة',
+            _reciteStarting
+                ? 'جارٍ بدء التسميع ${_reciteMode.isOnline ? 'أون لاين' : 'أوف لاين'}…'
+                : '«أوف لاين» يعمل دون إنترنت بالحزمة العربية، و«أون لاين» يحتاج إنترنت.',
             textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF0B3D2E)),
+            style: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.bold,
+              color: Color(0xFF0B3D2E),
+            ),
           ),
           if (_reciteError != null) ...[
             const SizedBox(height: 12),
             Text(
               _reciteError!,
               textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 13, color: Color(0xFFB71C1C), height: 1.5),
+              style: const TextStyle(
+                fontSize: 13,
+                color: Color(0xFFB71C1C),
+                height: 1.5,
+              ),
             ),
           ],
           const SizedBox(height: 8),
@@ -736,14 +822,22 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
                   ),
                 ],
               ),
-              child: const Icon(Icons.mic_rounded, size: 44, color: Colors.white),
+              child: const Icon(
+                Icons.mic_rounded,
+                size: 44,
+                color: Colors.white,
+              ),
             ),
           ),
           const SizedBox(height: 10),
-          const Text(
-            'جارٍ الاستماع… اقرأ المقطع كاملاً',
+          Text(
+            'جارٍ الاستماع ${_reciteMode.isOnline ? 'أون لاين' : 'أوف لاين'}… اقرأ المقطع كاملاً',
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFFD32F2F)),
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.bold,
+              color: Color(0xFFD32F2F),
+            ),
           ),
           if (_reciteHeard.isNotEmpty || _reciteFinals.isNotEmpty) ...[
             const SizedBox(height: 12),
@@ -755,21 +849,37 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
                 border: Border.all(color: const Color(0xFFE5D4A3)),
               ),
               child: Text(
-                _reciteFinals.isEmpty ? _reciteHeard : '$_reciteFinals $_reciteHeard'.trim(),
+                _reciteFinals.isEmpty
+                    ? _reciteHeard
+                    : '$_reciteFinals $_reciteHeard'.trim(),
                 textAlign: TextAlign.center,
-                style: const TextStyle(fontFamily: 'Uthmani', fontSize: 16, height: 1.8, color: Color(0xFF1B2E24)),
+                style: const TextStyle(
+                  fontFamily: 'Uthmani',
+                  fontSize: 16,
+                  height: 1.8,
+                  color: Color(0xFF1B2E24),
+                ),
               ),
             ),
           ],
           const SizedBox(height: 16),
           ElevatedButton.icon(
             icon: const Icon(Icons.stop_rounded),
-            label: const Text('إيقاف وإظهار النتيجة', style: TextStyle(fontFamily: 'Amiri', fontSize: 17, fontWeight: FontWeight.bold)),
+            label: const Text(
+              'إيقاف وإظهار النتيجة',
+              style: TextStyle(
+                fontFamily: 'Amiri',
+                fontSize: 17,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
             style: ElevatedButton.styleFrom(
               backgroundColor: const Color(0xFFD32F2F),
               foregroundColor: Colors.white,
               padding: const EdgeInsets.symmetric(vertical: 14),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
             ),
             onPressed: _stopRecitation,
           ),
@@ -780,10 +890,14 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
           Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: accuracy >= 0.8 ? const Color(0xFFE8F5E9) : const Color(0xFFFFEBEE),
+              color: accuracy >= 0.8
+                  ? const Color(0xFFE8F5E9)
+                  : const Color(0xFFFFEBEE),
               borderRadius: BorderRadius.circular(12),
               border: Border.all(
-                color: accuracy >= 0.8 ? const Color(0xFF2E7D32) : const Color(0xFFD32F2F),
+                color: accuracy >= 0.8
+                    ? const Color(0xFF2E7D32)
+                    : const Color(0xFFD32F2F),
               ),
             ),
             child: Column(
@@ -793,13 +907,18 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
                   style: TextStyle(
                     fontSize: 20,
                     fontWeight: FontWeight.bold,
-                    color: accuracy >= 0.8 ? const Color(0xFF1B5E20) : const Color(0xFFB71C1C),
+                    color: accuracy >= 0.8
+                        ? const Color(0xFF1B5E20)
+                        : const Color(0xFFB71C1C),
                   ),
                 ),
                 const SizedBox(height: 4),
                 Text(
                   'صحيحة: ${toArabicDigits(alignment.correctCount)} · متخطاة: ${toArabicDigits(alignment.skippedCount)} · مبدّلة: ${toArabicDigits(alignment.substitutedCount)}',
-                  style: const TextStyle(fontSize: 13, color: Color(0xFF1B2E24)),
+                  style: const TextStyle(
+                    fontSize: 13,
+                    color: Color(0xFF1B2E24),
+                  ),
                 ),
                 const SizedBox(height: 10),
                 _buildReciteWordChips(),
@@ -831,12 +950,21 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
         if (_answered && !_reciteRevealed) ...[
           OutlinedButton.icon(
             icon: const Icon(Icons.visibility_rounded),
-            label: const Text('أظهر المقطع', style: TextStyle(fontFamily: 'Amiri', fontSize: 17, fontWeight: FontWeight.bold)),
+            label: const Text(
+              'أظهر المقطع',
+              style: TextStyle(
+                fontFamily: 'Amiri',
+                fontSize: 17,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
             style: OutlinedButton.styleFrom(
               side: const BorderSide(color: Color(0xFF0B3D2E)),
               foregroundColor: const Color(0xFF0B3D2E),
               padding: const EdgeInsets.symmetric(vertical: 14),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
             ),
             onPressed: () => setState(() => _reciteRevealed = true),
           ),
@@ -870,7 +998,11 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
         ],
 
         // أزرار التقييم الذاتي عند تعذّر الميكروفون
-        if (_reciteError != null && !_answered && !_reciteListening && alignment == null && !_reciteSelfAssessed) ...[
+        if (_reciteError != null &&
+            !_answered &&
+            !_reciteListening &&
+            alignment == null &&
+            !_reciteSelfAssessed) ...[
           const SizedBox(height: 12),
           Row(
             children: [
@@ -880,10 +1012,19 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
                     backgroundColor: const Color(0xFF2E7D32),
                     foregroundColor: Colors.white,
                     padding: const EdgeInsets.symmetric(vertical: 12),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
                   ),
                   onPressed: () => _selfAssess(true),
-                  child: const Text('قرأتها صحيحة', style: TextStyle(fontFamily: 'Amiri', fontSize: 16, fontWeight: FontWeight.bold)),
+                  child: const Text(
+                    'قرأتها صحيحة',
+                    style: TextStyle(
+                      fontFamily: 'Amiri',
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
                 ),
               ),
               const SizedBox(width: 10),
@@ -893,10 +1034,19 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
                     backgroundColor: const Color(0xFFD32F2F),
                     foregroundColor: Colors.white,
                     padding: const EdgeInsets.symmetric(vertical: 12),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
                   ),
                   onPressed: () => _selfAssess(false),
-                  child: const Text('تعثّرت فيها', style: TextStyle(fontFamily: 'Amiri', fontSize: 16, fontWeight: FontWeight.bold)),
+                  child: const Text(
+                    'تعثّرت فيها',
+                    style: TextStyle(
+                      fontFamily: 'Amiri',
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
                 ),
               ),
             ],
@@ -976,12 +1126,18 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
         borderColor = const Color(0xFF2E7D32);
         bgColor = const Color(0xFFE8F5E9);
         textColor = const Color(0xFF1B5E20);
-        trailingIcon = const Icon(Icons.check_circle_rounded, color: Color(0xFF2E7D32));
+        trailingIcon = const Icon(
+          Icons.check_circle_rounded,
+          color: Color(0xFF2E7D32),
+        );
       } else if (index == _selectedOptionIndex) {
         borderColor = const Color(0xFFD32F2F);
         bgColor = const Color(0xFFFFEBEE);
         textColor = const Color(0xFFB71C1C);
-        trailingIcon = const Icon(Icons.cancel_rounded, color: Color(0xFFD32F2F));
+        trailingIcon = const Icon(
+          Icons.cancel_rounded,
+          color: Color(0xFFD32F2F),
+        );
       }
     }
 
@@ -990,7 +1146,13 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
       margin: EdgeInsets.zero,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
-        side: BorderSide(color: borderColor, width: _answered && (option.isCorrect || index == _selectedOptionIndex) ? 1.8 : 1.0),
+        side: BorderSide(
+          color: borderColor,
+          width:
+              _answered && (option.isCorrect || index == _selectedOptionIndex)
+              ? 1.8
+              : 1.0,
+        ),
       ),
       color: bgColor,
       child: InkWell(
@@ -1010,7 +1172,10 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
                 ),
                 child: Text(
                   toArabicDigits(index + 1),
-                  style: TextStyle(fontWeight: FontWeight.bold, color: textColor),
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    color: textColor,
+                  ),
                 ),
               ),
               const SizedBox(width: 14),
@@ -1131,8 +1296,19 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
                 ),
                 // Button to save missed items to mistakes log
                 TextButton.icon(
-                  icon: const Icon(Icons.bookmark_add_rounded, size: 16, color: Color(0xFFD32F2F)),
-                  label: const Text('حفظها في «أخطائي»', style: TextStyle(color: Color(0xFFD32F2F), fontSize: 13, fontWeight: FontWeight.bold)),
+                  icon: const Icon(
+                    Icons.bookmark_add_rounded,
+                    size: 16,
+                    color: Color(0xFFD32F2F),
+                  ),
+                  label: const Text(
+                    'حفظها في «أخطائي»',
+                    style: TextStyle(
+                      color: Color(0xFFD32F2F),
+                      fontSize: 13,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
                   onPressed: _saveMissedToMistakesLog,
                 ),
               ],
@@ -1155,18 +1331,29 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
                       children: [
                         Text(
                           '${q.surahName} · الآية ${toArabicDigits(q.ayahNumber)}',
-                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF0B3D2E)),
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold,
+                            color: Color(0xFF0B3D2E),
+                          ),
                         ),
                         Text(
                           q.type.title,
-                          style: const TextStyle(fontSize: 11, color: Color(0xFF8C6D37)),
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: Color(0xFF8C6D37),
+                          ),
                         ),
                       ],
                     ),
                     const SizedBox(height: 6),
                     Text(
                       q.explanation ?? q.prompt,
-                      style: const TextStyle(fontSize: 12.5, color: Colors.black87, height: 1.4),
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        color: Colors.black87,
+                        height: 1.4,
+                      ),
                     ),
                   ],
                 ),
@@ -1178,12 +1365,21 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
           // Action Buttons: Retake or Return
           ElevatedButton.icon(
             icon: const Icon(Icons.refresh_rounded),
-            label: const Text('إعادة اختبار جديد', style: TextStyle(fontFamily: 'Amiri', fontSize: 17, fontWeight: FontWeight.bold)),
+            label: const Text(
+              'إعادة اختبار جديد',
+              style: TextStyle(
+                fontFamily: 'Amiri',
+                fontSize: 17,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
             style: ElevatedButton.styleFrom(
               backgroundColor: const Color(0xFF0B3D2E),
               foregroundColor: const Color(0xFFECE4D1),
               padding: const EdgeInsets.symmetric(vertical: 14),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
             ),
             onPressed: () => Navigator.pop(context),
           ),
@@ -1192,13 +1388,18 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
             style: OutlinedButton.styleFrom(
               side: const BorderSide(color: Color(0xFF0B3D2E)),
               padding: const EdgeInsets.symmetric(vertical: 14),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
             ),
             onPressed: () {
               Navigator.pop(context); // pop quiz
               Navigator.pop(context); // pop setup
             },
-            child: const Text('العودة لقسم الحفظ والمراجعة', style: TextStyle(color: Color(0xFF0B3D2E))),
+            child: const Text(
+              'العودة لقسم الحفظ والمراجعة',
+              style: TextStyle(color: Color(0xFF0B3D2E)),
+            ),
           ),
         ],
       ),
@@ -1214,7 +1415,9 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
         ayahNumber: q.ayahNumber,
         page: q.page,
         wordIndex: 0,
-        wordText: q.prompt.length > 25 ? '${q.prompt.substring(0, 25)}...' : q.prompt,
+        wordText: q.prompt.length > 25
+            ? '${q.prompt.substring(0, 25)}...'
+            : q.prompt,
         timestamp: DateTime.now(),
       );
       await MistakesStore.instance.addMistake(mistake);
@@ -1223,7 +1426,9 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('تم حفظ الأسئلة المتعثرة في سجل «أخطائي» بنجاح لمراجعتها.'),
+          content: Text(
+            'تم حفظ الأسئلة المتعثرة في سجل «أخطائي» بنجاح لمراجعتها.',
+          ),
           duration: Duration(seconds: 3),
         ),
       );

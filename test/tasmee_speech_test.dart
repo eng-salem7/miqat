@@ -24,6 +24,20 @@ void main() {
       expect(await TasmeeSpeech.loadMode(), TasmeeSpeechMode.onlineOnly);
     });
 
+    test('tasmee buttons are explicit: auto means offline, online stays online',
+        () {
+      expect(TasmeeSpeechMode.auto.explicitTasmeeMode,
+          TasmeeSpeechMode.offlineOnly);
+      expect(TasmeeSpeechMode.offlineOnly.explicitTasmeeMode,
+          TasmeeSpeechMode.offlineOnly);
+      expect(TasmeeSpeechMode.onlineOnly.explicitTasmeeMode,
+          TasmeeSpeechMode.onlineOnly);
+      expect(TasmeeSpeechMode.offlineOnly.label, 'أوف لاين');
+      expect(TasmeeSpeechMode.onlineOnly.label, 'أون لاين');
+      expect(TasmeeSpeechMode.offlineOnly.isOnline, isFalse);
+      expect(TasmeeSpeechMode.onlineOnly.isOnline, isTrue);
+    });
+
     test('every mode has a label and a hint', () {
       for (final mode in TasmeeSpeechMode.values) {
         expect(mode.label, isNotEmpty);
@@ -187,11 +201,11 @@ void main() {
     test('fallback messages name the direction in Arabic', () {
       expect(
         TasmeeSpeech.fallbackMessage(toOnline: true),
-        contains('أونلاين'),
+        contains('أون لاين'),
       );
       expect(
         TasmeeSpeech.fallbackMessage(toOnline: false),
-        contains('دون إنترنت'),
+        contains('أوف لاين'),
       );
     });
 
@@ -229,10 +243,30 @@ void main() {
 
     test('dual failure names both modes and both fixes', () {
       final message = TasmeeStartFailure.dualModeFailed.message;
-      expect(message, contains('دون إنترنت'));
-      expect(message, contains('أونلاين'));
+      expect(message, contains('أوف لاين'));
+      expect(message, contains('أون لاين'));
       expect(message, contains('الحزمة العربية'));
       expect(message, contains('الإنترنت'));
+    });
+  });
+
+  group('Masbar notice for explicit buttons', () {
+    test('offline failure points to the online button', () {
+      final notice = TasmeeSpeech.masbarNoticeFor(
+        TasmeeStartFailure.offlinePackMissing,
+      );
+      expect(notice, contains('مسبار'));
+      expect(notice, contains('زر «أون لاين»'));
+    });
+
+    test('online failure points to the offline button', () {
+      final notice = TasmeeSpeech.masbarNoticeFor(
+        TasmeeStartFailure.listenRejected,
+        online: true,
+      );
+      expect(notice, contains('مسبار'));
+      expect(notice, contains('أون لاين'));
+      expect(notice, contains('زر «أوف لاين»'));
     });
   });
 
@@ -315,7 +349,7 @@ void main() {
       expect(TasmeeSpeech.describeError('error_network'),
           contains('الإنترنت'));
       expect(TasmeeSpeech.describeError('on-device not supported'),
-          contains('دون إنترنت'));
+          contains('أوف لاين'));
     });
   });
 
